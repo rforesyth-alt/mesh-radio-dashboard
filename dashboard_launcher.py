@@ -14,14 +14,15 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
 import webbrowser
 
 from dashboard_platform import api_token, make_private_dir, runtime_python
 from dashboard_updates import (
-    APP_DIR, DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, package_path,
-    version_number, write_atomic,
+    APP_DIR, DATA_DIR, LOCAL_RESTART_DRAIN_TIMEOUT, RESTART_EXIT_CODE, VERSION,
+    UpdateError, package_path, version_number, write_atomic,
 )
 
 # Loopback checks must never go through a system or environment HTTP proxy.
@@ -46,7 +47,7 @@ def start_package(marker):
 
 
 def launch(package, request, activation=None):
-    env = {**os.environ, "MESH_DASHBOARD_UPDATE_REQUEST": str(request)}
+    env = {**os.environ, "MESH_DASHBOARD_UPDATE_REQUEST": str(request), "MESH_DASHBOARD_MANAGED_RESTART": "1"}
     env.pop("MESH_DASHBOARD_UPDATE_ACTIVATION", None)
     if activation is not None:
         env["MESH_DASHBOARD_UPDATE_ACTIVATION"] = str(activation)
@@ -56,8 +57,8 @@ def launch(package, request, activation=None):
     return subprocess.Popen([runtime_python(package), "-E", "-s", package / "bridge.py"], cwd=package, env=env)
 
 
-def local_get(port, path):
-    with LOCAL.open(Request(f"http://127.0.0.1:{port}{path}"), timeout=1) as response:
+def local_get(port, path, headers=None):
+    with LOCAL.open(Request(f"http://127.0.0.1:{port}{path}", headers=headers or {}), timeout=1) as response:
         return response.read(64 * 1024), response.headers
 
 
@@ -77,6 +78,45 @@ def dashboard_verified(port):
         return False
     expected = hmac.new(api_token(DATA_DIR).encode(), challenge.encode(), hashlib.sha256).hexdigest()
     return body == b"Mesh Radio Dashboard" and hmac.compare_digest(headers.get("X-Mesh-Proof", ""), expected)
+
+
+def restart_dashboard(port):
+    """Ask the local bridge to drain its work and let its launcher reopen it."""
+    if not dashboard_verified(port):
+        raise UpdateError("Could not verify the running dashboard. Open Dashboard and try again.")
+    headers = {"X-Mesh-Token": api_token(DATA_DIR), "Content-Type": "application/json"}
+    try:
+        previous = json.loads(local_get(port, "/api/updates/status")[0])
+        request = Request(f"http://127.0.0.1:{port}/api/updates/restart",
+                          data=b'{"confirm":true}', headers=headers)
+        with LOCAL.open(request, timeout=5) as reply:
+            if reply.status != 202:
+                raise UpdateError("The dashboard did not accept the restart request.")
+    except HTTPError as error:
+        if error.code == 404:
+            raise UpdateError("This running dashboard needs the updated launcher before it can restart itself.") from None
+        try:
+            explanation = json.loads(error.read(8192)).get("error")
+        except (AttributeError, ValueError):
+            explanation = None
+        raise UpdateError(explanation or "The dashboard did not accept the restart request.") from None
+
+    deadline = time.monotonic() + LOCAL_RESTART_DRAIN_TIMEOUT + 45
+    while time.monotonic() < deadline:
+        time.sleep(0.4)
+        try:
+            status = json.loads(local_get(port, "/api/updates/status")[0])
+        except (OSError, ValueError):
+            continue
+        if status.get("pid") == previous.get("pid") and status.get("phase") == "failed":
+            if not dashboard_verified(port):
+                continue
+            failed = json.loads(local_get(port, "/api/updates/status", headers)[0])
+            raise UpdateError(failed.get("error") or "Could not restart the dashboard.")
+        if (status.get("pid") != previous.get("pid") and status.get("current") == previous.get("current")
+                and not status.get("awaiting_activation") and dashboard_verified(port)):
+            return
+    raise UpdateError("The dashboard did not come back in time. Open Dashboard to check the running version.")
 
 
 def wait_until_healthy(process, port, target):
@@ -126,6 +166,8 @@ def switch(package, request, marker, port):
     try:
         instructions = json.loads(request.read_text("utf-8"))
         request.unlink()
+        if instructions == {"restart": True}:
+            return package, launch(package, request)
         target = instructions["version"]
         if version_number(target) <= version_number(current):
             raise UpdateError("Only newer versions can be installed.")
@@ -214,13 +256,24 @@ class LauncherLock:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--open-browser", action="store_true", help="Open the dashboard once it is running.")
-    parser.add_argument("--print-url", action="store_true", help="Print the signed-in dashboard address and exit.")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--print-url", action="store_true", help="Print the signed-in dashboard address and exit.")
+    action.add_argument("--restart", action="store_true", help="Gracefully restart the running dashboard.")
     options = parser.parse_args()
     port = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
     make_private_dir(DATA_DIR)
     if options.print_url:
         # Only a dashboard that proves it holds the key gets an address carrying it.
         print(dashboard_url(port, signed=dashboard_verified(port)))
+        return
+    if options.restart:
+        try:
+            restart_dashboard(port)
+        except (OSError, ValueError, UpdateError) as error:
+            raise SystemExit(str(error)) from None
+        print("Dashboard restarted.", flush=True)
+        if options.open_browser:
+            open_browser(port)
         return
     if options.open_browser and dashboard_running(port):
         if not dashboard_verified(port):

@@ -250,7 +250,9 @@ changing roles. Use USB to reconnect if the new role limits Bluetooth.
 
 ## Several radios
 
-Use **Add radio** for each device. On **Overview**, choose **View all radios**
+Use **Add radio** for each device. The dashboard reads its channel slots on
+the first connection and imports them into **Channels → Saved channels**.
+On **Overview**, choose **View all radios**
 to see connection, firmware, power, and radio activity summaries together.
 Expand a radio to see its full readings. **Operator Mode** gives each radio its own
 conversation selector, message history, and composer. Turn on **Receive from
@@ -264,6 +266,11 @@ tab or radio you are viewing. A radio shows **Reconnecting** until it
 returns. Use **Disconnect** to pause retries before opening a different
 Bluetooth client, and **Connect and refresh** (**Connect** in Operator Mode)
 to resume.
+
+To stop monitoring a saved radio, select it in the radio picker and click
+**Remove radio**. Check the name and connection details before confirming.
+Adding the same firmware and address or serial port again restores access to
+its saved dashboard history.
 
 ## Map of nearby nodes
 
@@ -376,6 +383,12 @@ dependencies, run `python -m compileall -q -l . tests`.
 `requirements.in` lists the direct dependencies. `requirements.txt` pins every
 dependency with hashes for all platforms. Regenerate it with the command at
 its top.
+
+After backing up and applying tested local changes to an installed Windows
+copy, run `"Open Dashboard.cmd" --restart` from Command Prompt in that copy.
+The launcher waits for active radio commands, restarts the dashboard, and
+opens the browser when it responds. Start the dashboard with the updated
+launcher before using this command. Use **Check for Updates** for releases.
 
 ### Build a download
 

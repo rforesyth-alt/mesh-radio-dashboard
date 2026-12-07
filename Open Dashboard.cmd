@@ -6,6 +6,7 @@ if not defined MESH_DASHBOARD_PORT set "MESH_DASHBOARD_PORT=8765"
 set "DASH_URL=http://127.0.0.1:%MESH_DASHBOARD_PORT%"
 set "DASH_PY=%~dp0runtime\python.exe"
 
+if /i "%~1"=="--restart" goto restart
 call :ready
 if not errorlevel 1 goto open
 if not exist "%DASH_PY%" goto missing_runtime
@@ -25,6 +26,11 @@ echo The bundled runtime is missing. Extract the entire ZIP, then run this file 
 :failed
 if /i not "%~1"=="--no-browser" pause
 exit /b 1
+
+:restart
+if not exist "%DASH_PY%" goto missing_runtime
+"%DASH_PY%" "%~dp0dashboard_launcher.py" --restart --open-browser
+exit /b %errorlevel%
 
 :open
 if /i "%~1"=="--no-browser" exit /b 0

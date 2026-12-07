@@ -8,6 +8,9 @@ import time
 from uuid import uuid4
 
 
+SELECTED_RADIO = "radio.dashboard.selected"
+
+
 def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -32,6 +35,7 @@ class DashboardStore:
             db.execute("CREATE TABLE IF NOT EXISTS dashboard (revision INTEGER NOT NULL, value TEXT NOT NULL)")
             db.execute("INSERT INTO dashboard SELECT 0, ? WHERE NOT EXISTS (SELECT 1 FROM dashboard)",
                        (encode(initial),))
+            db.execute("CREATE TABLE IF NOT EXISTS removed_profiles (radio TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS scope_resets (radio TEXT PRIMARY KEY)")
             db.execute("""CREATE TABLE IF NOT EXISTS saved_channels (
                 radio TEXT NOT NULL, id TEXT PRIMARY KEY, name TEXT NOT NULL, settings BLOB NOT NULL,
@@ -67,13 +71,16 @@ class DashboardStore:
         return revision, result
 
     def migrate(self, client, profiles, preferences, inboxes):
-        def merge(state):
+        def merge(state, db):
             if client in state["migrations"]:
                 return
+            removed = {radio for radio, in db.execute("SELECT radio FROM removed_profiles")}
             for radio, label in profiles.items():
-                state["profiles"].setdefault(radio, label)
+                if radio not in removed:
+                    state["profiles"].setdefault(radio, label)
             for key, value in preferences.items():
-                state["preferences"].setdefault(key, value)
+                if key != SELECTED_RADIO or value not in removed:
+                    state["preferences"].setdefault(key, value)
             for radio, history in inboxes.items():
                 target = inbox_for(state, radio)
                 if not (target["channels"] or target["emptySlots"]):
@@ -93,13 +100,55 @@ class DashboardStore:
                     record = {**entry, "id": uuid4().hex}
                     target["messages"].append(record)
             state["migrations"].append(client)
-        return self.update(merge)[0]
+        return self.update_with_db(merge)[0]
 
     def set_preferences(self, updates):
-        return self.update(lambda state: state["preferences"].update(updates))[0]
+        def edit(state, db):
+            selected = updates.get(SELECTED_RADIO)
+            if selected is not None and self._profile_removed(db, selected):
+                state["preferences"].update({key: value for key, value in updates.items() if key != SELECTED_RADIO})
+            else:
+                state["preferences"].update(updates)
+        return self.update_with_db(edit)[0]
 
     def set_profile(self, radio, label):
-        return self.update(lambda state: state["profiles"].update({radio: label}))[0]
+        def edit(state, db):
+            if radio not in state["profiles"]:
+                state.setdefault("pending_channel_imports", []).append(radio)
+            state["profiles"][radio] = label
+            db.execute("DELETE FROM removed_profiles WHERE radio=?", (radio,))
+        return self.update_with_db(edit)[0]
+
+    def channel_import_pending(self, radio):
+        return radio in self.snapshot().get("pending_channel_imports", [])
+
+    @staticmethod
+    def _profile_removed(db, radio):
+        return db.execute("SELECT 1 FROM removed_profiles WHERE radio=?", (radio,)).fetchone() is not None
+
+    def is_profile_removed(self, radio):
+        with closing(sqlite3.connect(self.path)) as db:
+            return self._profile_removed(db, radio)
+
+    def remove_profile(self, radio):
+        """Remove the profile while keeping its inbox and saved channel data."""
+        def edit(state, db):
+            profiles = state["profiles"]
+            if radio not in profiles:
+                return
+            del profiles[radio]
+            pending = state.get("pending_channel_imports", [])
+            if radio in pending:
+                pending.remove(radio)
+            db.execute("INSERT OR IGNORE INTO removed_profiles VALUES (?)", (radio,))
+            preferences = state["preferences"]
+            if preferences.get(SELECTED_RADIO) == radio:
+                fallback = next(iter(profiles), None)
+                if fallback is None:
+                    preferences.pop(SELECTED_RADIO)
+                else:
+                    preferences[SELECTED_RADIO] = fallback
+        return self.update_with_db(edit)[0]
 
     def set_channel_scope(self, radio, slot, name, scope):
         def edit(state):
@@ -253,6 +302,9 @@ class DashboardStore:
             history["channelScanComplete"] = len(recorded) == limit and not any(
                 entry.get("unverified") for entry in recorded.values()
             )
+            pending = state.get("pending_channel_imports", [])
+            if not partial and history["channelScanComplete"] and radio in pending:
+                pending.remove(radio)
         return self.update_with_db(save)[0]
 
     def record_radio_result(self, radio, action, args, result):

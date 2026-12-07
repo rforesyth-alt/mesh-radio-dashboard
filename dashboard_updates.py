@@ -32,6 +32,7 @@ RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 PACKAGE_NAME = "Mesh Radio Dashboard"
 RESTART_EXIT_CODE = 42
+LOCAL_RESTART_DRAIN_TIMEOUT = 250
 MAX_DOWNLOAD = 128 * 1024 * 1024
 MAX_EXPANDED = 512 * 1024 * 1024
 MAX_FILES = 12000
@@ -261,12 +262,13 @@ def last_result(root):
 
 
 class UpdateManager:
-    def __init__(self, root, request, activation, backup, restart):
+    def __init__(self, root, request, activation, backup, restart, *, allow_restart=False):
         self.root = root
         self.request = request
         self.activation = activation
         self.backup = backup
         self.restart = restart
+        self.allow_restart = allow_restart
         self.condition = threading.Condition()
         self.operations = 0
         self.phase = "idle"
@@ -324,16 +326,43 @@ class UpdateManager:
             self.phase, self.target, self.error = "downloading", target, None
         threading.Thread(target=self.install, args=(target,), daemon=True).start()
 
+    def drain(self, timeout):
+        with self.condition:
+            self.phase = "restarting"
+            if not self.condition.wait_for(lambda: self.operations == 0, timeout=timeout):
+                raise UpdateError("Radio operations are still running. Try again when they finish.")
+
+    def start_restart(self, confirm):
+        if confirm is not True:
+            raise UpdateError("Confirm the dashboard restart.")
+        if self.request is None or not self.allow_restart:
+            raise UpdateError("Open the dashboard with the updated launcher to restart it here.")
+        if self.awaiting_activation():
+            raise UpdateError("The dashboard is finishing an update.")
+        with self.condition:
+            if self.phase in {"downloading", "restarting"}:
+                raise UpdateError("An update or restart is already in progress.")
+            self.phase, self.target, self.error = "restarting", VERSION, None
+        threading.Thread(target=self.restart_current, daemon=True).start()
+
+    def restart_current(self):
+        try:
+            self.drain(LOCAL_RESTART_DRAIN_TIMEOUT)
+            write_atomic(self.request, json.dumps({"restart": True}))
+            self.restart()
+        except Exception as error:
+            print(f"Dashboard restart failed: {type(error).__name__}", file=sys.stderr, flush=True)
+            with self.condition:
+                self.phase = "failed"
+                self.error = str(error) if isinstance(error, UpdateError) else "Could not restart the dashboard."
+
     def install(self, target):
         try:
             release = latest_release()
             if release.version != target:
                 raise UpdateError("The latest release changed. Check for updates again.")
             stage_release(self.root, release)
-            with self.condition:
-                self.phase = "restarting"
-                if not self.condition.wait_for(lambda: self.operations == 0, timeout=75):
-                    raise UpdateError("Radio operations are still running. Try the update again when they finish.")
+            self.drain(75)
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
             backup = self.root / "backups" / f"before-{target}-{stamp}"
             backup.mkdir(parents=True)

@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
+from contextlib import closing
+import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 import support  # noqa: F401
-from dashboard_store import DashboardStore
+from dashboard_store import DashboardStore, SELECTED_RADIO
 
 RADIO = "meshcore:usb:COM4"
 
@@ -102,6 +105,100 @@ class StoreTest(unittest.TestCase):
         destination = Path(self.folder.name) / "backup.sqlite3"
         self.store.backup(destination)
         self.assertEqual(DashboardStore(destination).snapshot()["profiles"], {RADIO: "Desk"})
+
+    def test_first_channel_import_stays_pending_until_a_complete_scan(self):
+        self.store.migrate("old-browser", {RADIO: "Existing radio"}, {}, {})
+        self.store.set_profile(RADIO, "Same radio renamed")
+        self.assertFalse(self.store.channel_import_pending(RADIO))
+        other = "meshtastic:usb:COM7"
+        self.store.set_profile(other, "New radio")
+        reopened = DashboardStore(self.store.path)
+        self.assertEqual(reopened.snapshot()["pending_channel_imports"], [other])
+        reopened.record_library_slots(other, {0: {"name": "Primary"}, 1: None}, capacity=2)
+        reopened.record_library_slots(other, {1: {"name": ""}}, capacity=2, partial=True)
+        self.assertTrue(reopened.channel_import_pending(other))
+        reopened.record_library_slots(other, {0: {"name": "Primary"}, 1: {"name": ""}}, capacity=2)
+        self.assertFalse(reopened.channel_import_pending(other))
+        self.assertEqual(reopened.snapshot()["inboxes"][other]["channels"], {"0": "Primary"})
+        reopened.remove_profile(other)
+        reopened.set_profile(other, "Re-added radio")
+        self.assertTrue(reopened.channel_import_pending(other))
+        reopened.remove_profile(other)
+        self.assertFalse(reopened.channel_import_pending(other))
+
+    def test_remove_selected_profile_keeps_data_for_readding_and_selects_first_remaining(self):
+        other, third = "meshtastic:usb:COM7", "meshcore:usb:COM5"
+        self.store.set_profile(RADIO, "Desk")
+        self.store.set_profile(other, "Mobile")
+        self.store.set_profile(third, "Spare")
+        listen = "radio.dashboard.listen." + RADIO
+        self.store.set_preferences({SELECTED_RADIO: RADIO, listen: "false"})
+        self.store.record_radio_result(RADIO, "send_appstart", {}, {
+            "event": "self_info", "data": {"name": "Desk Radio"}
+        })
+        self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 1}, channel_info(1, "Club"))
+        self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(1, "Cy: hi", 1700000000))
+        channel_ids, _ = self.store.retain_channels(RADIO, {1: ("Club", b"synthetic configuration")})
+        self.store.mark_scope_reset(RADIO, True)
+        inbox = self.store.snapshot()["inboxes"][RADIO]
+
+        removed_revision = self.store.remove_profile(RADIO)
+        state = self.store.snapshot()
+        self.assertEqual(state["revision"], removed_revision)
+        self.assertEqual(state["profiles"], {other: "Mobile", third: "Spare"})
+        self.assertEqual(state["preferences"], {SELECTED_RADIO: other, listen: "false"})
+        self.assertTrue(self.store.is_profile_removed(RADIO))
+        self.assertEqual(self.store.remove_profile(RADIO), removed_revision)
+
+        self.store.set_profile(RADIO, "Desk again")
+        self.assertFalse(self.store.is_profile_removed(RADIO))
+        restored = self.store.snapshot()
+        self.assertEqual(restored["profiles"][RADIO], "Desk again")
+        self.assertEqual(restored["preferences"], state["preferences"])
+        self.assertEqual(restored["inboxes"][RADIO], inbox)
+        self.assertEqual(self.store.saved_channel(RADIO, channel_ids[1]), ("Club", b"synthetic configuration"))
+        self.assertTrue(self.store.scope_reset_pending(RADIO))
+
+    def test_last_removed_profile_and_selection_resist_stale_browser_data(self):
+        self.store.set_profile(RADIO, "Desk")
+        self.store.set_preferences({SELECTED_RADIO: RADIO})
+        self.store.remove_profile(RADIO)
+        store = DashboardStore(self.store.path)
+        legacy_history = {RADIO: {"messages": [{"text": "Message from another browser", "time": 1}]}}
+        store.migrate("other-browser", {RADIO: "Old Desk"}, {SELECTED_RADIO: RADIO}, legacy_history)
+        store.set_preferences({SELECTED_RADIO: RADIO, "radio.dashboard.operatorMode": "true"})
+
+        state = store.snapshot()
+        self.assertTrue(store.is_profile_removed(RADIO))
+        self.assertEqual(state["profiles"], {})
+        self.assertEqual(state["preferences"], {"radio.dashboard.operatorMode": "true"})
+        self.assertEqual(state["inboxes"][RADIO]["messages"][0]["text"], "Message from another browser")
+
+    def test_removing_missing_or_nonselected_profile_preserves_selection(self):
+        other = "meshtastic:usb:COM7"
+        self.store.set_profile(RADIO, "Desk")
+        self.store.set_preferences({SELECTED_RADIO: RADIO})
+        revision = self.store.snapshot()["revision"]
+        self.assertEqual(self.store.remove_profile(other), revision)
+        self.assertFalse(self.store.is_profile_removed(other))
+
+        self.store.migrate("new-browser", {other: "Mobile"}, {}, {})
+        self.assertEqual(self.store.snapshot()["profiles"][other], "Mobile")
+        self.store.remove_profile(other)
+        self.assertEqual(self.store.snapshot()["preferences"][SELECTED_RADIO], RADIO)
+
+    def test_remove_profile_works_on_existing_database(self):
+        path = Path(self.folder.name) / "legacy.sqlite3"
+        old_state = {"profiles": {RADIO: "Desk"}, "preferences": {SELECTED_RADIO: RADIO},
+                     "inboxes": {}, "migrations": []}
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE dashboard (revision INTEGER NOT NULL, value TEXT NOT NULL)")
+            db.execute("INSERT INTO dashboard VALUES (?, ?)", (12, json.dumps(old_state)))
+
+        store = DashboardStore(path)
+        self.assertEqual(store.snapshot(), {"revision": 12, **old_state})
+        self.assertEqual(store.remove_profile(RADIO), 13)
+        self.assertTrue(store.is_profile_removed(RADIO))
 
     def test_imported_contact_name_is_kept_for_the_inbox(self):
         key = "ab" * 32

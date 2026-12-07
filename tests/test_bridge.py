@@ -26,6 +26,7 @@ from dashboard_store import DashboardStore
 from dashboard_updates import UpdateManager
 from meshcore.events import Event, EventType
 from meshtastic.protobuf import config_pb2, localonly_pb2
+from test_channel_library import FakeCommands
 from test_meshtastic import device_config, meshtastic_device
 
 HOST = f"127.0.0.1:{bridge.PORT}"
@@ -63,7 +64,7 @@ class HttpTest(unittest.TestCase):
         cls.folder = tempfile.TemporaryDirectory()
         root = Path(cls.folder.name)
         bridge.token = TOKEN
-        bridge.dashboard = DashboardStore(root / "dashboard.sqlite3")
+        cls.enterClassContext(mock.patch.object(bridge, "dashboard", DashboardStore(root / "dashboard.sqlite3")))
         bridge.updates = UpdateManager(root, None, None, None, None)
         cls.server = bridge.DashboardServer(("127.0.0.1", 0), bridge.Handler)
         cls.server.RequestHandlerClass.log_message = lambda *args: None
@@ -216,6 +217,23 @@ class HttpTest(unittest.TestCase):
         response, _ = self.request("GET", path, headers={"X-Mesh-Token": TOKEN, "Origin": "http://evil.example"})
         self.assertEqual(response.status, 403)
 
+    def test_local_restart_checks_access_key_origin_and_confirmation(self):
+        path = "/api/updates/restart"
+        headers = {"Content-Type": "application/json", "X-Mesh-Token": TOKEN}
+        with mock.patch.object(bridge.updates, "start_restart", wraps=bridge.updates.start_restart) as restart:
+            response, _ = self.request("POST", path, {"confirm": True}, {"Content-Type": "application/json"})
+            self.assertEqual(response.status, 401)
+            response, _ = self.request("POST", path, {"confirm": True}, {**headers, "Origin": "https://example.org"})
+            self.assertEqual(response.status, 403)
+            restart.assert_not_called()
+            response, data = self.request("POST", path, {"confirm": False}, headers)
+            self.assertEqual(response.status, 400)
+            self.assertIn("Confirm", json.loads(data)["error"])
+        with mock.patch.object(bridge.updates, "start_restart") as restart:
+            response, data = self.request("POST", path, {"confirm": True}, headers)
+        self.assertEqual((response.status, json.loads(data)), (202, {"accepted": True}))
+        restart.assert_called_once_with(True)
+
     def test_radio_changes_need_confirmation_and_reads_do_not(self):
         started = []
 
@@ -275,6 +293,31 @@ class HttpTest(unittest.TestCase):
                                  ("overview", {"background": False, "resume": True}),
                                  ("get_msg", {"background": True, "resume": False}),
                                  ("overview", {"background": False, "resume": False})])
+
+    def test_removing_a_profile_requires_confirmation_and_stops_stale_reads(self):
+        removed, surviving = "meshcore:usb:COM15", "meshcore:usb:COM16"
+        bridge.dashboard.set_profile(removed, "Old USB")
+        bridge.dashboard.set_profile(surviving, "New USB")
+        bridge.dashboard.set_preferences({"radio.dashboard.selected": removed})
+        headers = {"Content-Type": "application/json", "X-Mesh-Token": TOKEN}
+        request = {"op": "remove_profile", "id": removed}
+        response, _ = self.request("POST", "/api/dashboard-state", request, headers)
+        self.assertEqual(response.status, 400)
+        self.assertIn(removed, bridge.dashboard.snapshot()["profiles"])
+        response, data = self.request("POST", "/api/dashboard-state", {**request, "confirm": True}, headers)
+        self.assertEqual(response.status, 200)
+        snapshot = json.loads(data)
+        self.assertNotIn(removed, snapshot["profiles"])
+        self.assertIn(surviving, snapshot["profiles"])
+        self.assertEqual(snapshot["preferences"]["radio.dashboard.selected"], next(iter(snapshot["profiles"])))
+        with mock.patch.object(bridge, "execute_command", new_callable=mock.AsyncMock) as execute:
+            action = {"action": "overview", "radio": removed}
+            response, data = self.request("POST", "/api/action", {**action, "background": True}, headers)
+            self.assertEqual((response.status, json.loads(data)), (200, {"skipped": True}))
+            response, data = self.request("POST", "/api/action", {**action, "resume": True}, headers)
+            self.assertEqual(response.status, 400)
+            self.assertIn("removed", json.loads(data)["error"])
+            execute.assert_not_awaited()
 
     def test_node_map_is_a_read_that_can_run_in_the_background(self):
         calls = []
@@ -394,10 +437,35 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual(result["event"], "path_hash_mode")
         self.assertEqual(result["data"], {"path_hash_mode": 2})
 
+    def test_two_automatic_import_requests_scan_and_save_a_new_radio_once(self):
+        radio_id = "meshcore:usb:COM4"
+        key = bridge.profile(radio_id)
+        commands = FakeCommands([("Public", bytes(16)), ("Club", bytes(range(16))), ("", bytes(16))])
+
+        async def import_channels():
+            results = await asyncio.gather(*(
+                bridge.execute(key, "scan_channel_library", {"on_add": True}) for _ in range(2)
+            ))
+            imported, skipped = results
+            self.assertEqual(imported["imported"], 2)
+            self.assertEqual(skipped, {"skipped": True})
+            self.assertEqual(commands.reads, [0, 1, 2])
+            self.assertEqual({entry["name"] for entry in imported["saved"]}, {"Public", "Club"})
+            self.assertNotIn(bytes(range(16)).hex(), json.dumps(imported))
+
+        added = bridge.update_dashboard({"op": "profile", "id": radio_id, "label": "New radio"})
+        self.assertTrue(added["channel_import_pending"])
+        with mock.patch.object(bridge, "connect", new_callable=mock.AsyncMock,
+                               return_value=SimpleNamespace(commands=commands)) as connect:
+            asyncio.run(import_channels())
+            connect.assert_awaited_once_with(key)
+        self.assertFalse(bridge.update_dashboard({"op": "profile", "id": radio_id,
+                                                  "label": "Renamed radio"})["channel_import_pending"])
+
     def setUp(self):
         bridge.locks.clear()
         self.folder = tempfile.TemporaryDirectory()
-        bridge.dashboard = DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")
+        self.enterContext(mock.patch.object(bridge, "dashboard", DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")))
 
     def tearDown(self):
         self.folder.cleanup()
@@ -773,13 +841,13 @@ class SlowConnectTest(unittest.TestCase):
             async def get_bat(self):
                 return {"level": 3900}
 
-        async def create_serial(address, default_timeout):
+        async def create_serial(address):
             await asyncio.to_thread(self.release.wait, 5)  # A request that times out must not stop this partway.
             opened.append(SimpleNamespace(is_connected=True, commands=Commands(),
                                           set_keep_channel_secrets=lambda keep: None))
             return opened[-1]
 
-        with mock.patch.object(bridge.MeshCore, "create_serial", create_serial):
+        with mock.patch.object(bridge, "connect_meshcore_serial", create_serial):
             self.assertEqual(self.request(radio=radio)[0], 504)
             self.release.set()
             self.wait_until(lambda: bridge.profile(radio) in bridge.radios)
@@ -793,12 +861,12 @@ class SlowConnectTest(unittest.TestCase):
             async def get_bat(self):
                 return {"level": 3900}
 
-        async def create_serial(address, default_timeout):
+        async def create_serial(address):
             seen.append([radio.closed for radio in self.opened])
             return SimpleNamespace(is_connected=True, commands=Commands(), set_keep_channel_secrets=lambda keep: None)
 
         self.assertEqual(self.request(radio="meshtastic:usb:/dev/ttyACM0")[0], 504)
-        with mock.patch.object(bridge.MeshCore, "create_serial", create_serial):
+        with mock.patch.object(bridge, "connect_meshcore_serial", create_serial):
             # The port is still busy with the Meshtastic connection, whichever firmware the request is for.
             status, reply = self.request(radio="meshcore:usb:/dev/ttyACM0")
             self.assertEqual((status, reply["error"]), (504, "The radio is still connecting. Try again in a minute."))
@@ -887,7 +955,7 @@ class TransportWordingTest(unittest.TestCase):
         async def nothing(*args, **kwargs):
             return None  # MeshCore gives up after its retries.
 
-        with mock.patch.object(bridge.MeshCore, "create_serial", nothing), \
+        with mock.patch.object(bridge, "connect_meshcore_serial", nothing), \
                 mock.patch.object(bridge, "connect_meshcore_ble", nothing), \
                 mock.patch.dict(bridge.radios, clear=True), mock.patch.object(bridge, "unwanted", set()), \
                 self.assertRaises(RuntimeError) as caught:
@@ -1291,6 +1359,40 @@ class PauseTest(BluetoothRetryHarness):
         self.assertEqual(bridge.radios, {})
 
 
+class RemoveRadioTest(BluetoothRetryHarness):
+    def test_removal_closes_the_named_profile_and_stops_its_bluetooth_retry(self):
+        store = DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")
+        store.set_profile(self.RADIO, "Old Bluetooth")
+        other = "meshtastic:usb:COM12"
+        store.set_profile(other, "USB")
+        with mock.patch.object(bridge, "dashboard", store):
+            self.assertEqual(self.request()[0], 200)
+            self.assertEqual(self.request(radio=other)[0], 200)
+            self.watch()
+            removed = asyncio.run_coroutine_threadsafe(bridge.remove_radio_profile(self.KEY), self.loop).result(2)
+            self.assertEqual(removed["profiles"], {other: "USB"})
+            self.assertTrue(self.opened[0].closed)
+            self.assertFalse(self.opened[1].closed)
+            self.assertNotIn(self.KEY[1:], bridge.bluetooth_targets)
+            self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+            self.assertEqual(len(self.started), 2)
+            store.set_profile(self.RADIO, "Bluetooth again")
+            self.assertEqual(self.request()[0], 200)
+            self.assertEqual(len(self.started), 3)
+
+    def test_removing_an_old_profile_preserves_the_current_firmware_on_its_address(self):
+        store = DashboardStore(Path(self.folder.name) / "dashboard.sqlite3")
+        retired = ("meshcore", *self.KEY[1:])
+        store.set_profile(":".join(retired), "Old firmware")
+        store.set_profile(self.RADIO, "Current firmware")
+        with mock.patch.object(bridge, "dashboard", store):
+            self.assertEqual(self.request()[0], 200)
+            snapshot = asyncio.run_coroutine_threadsafe(bridge.remove_radio_profile(retired), self.loop).result(2)
+            self.assertEqual(snapshot["profiles"], {self.RADIO: "Current firmware"})
+            self.assertEqual(bridge.bluetooth_targets[self.KEY[1:]].key, self.KEY)
+            self.assertFalse(self.opened[0].closed)
+
+
 class RetryTest(BluetoothRetryHarness):
     """Dropped Bluetooth links reconnect through connect(), the one place connections start."""
 
@@ -1656,7 +1758,7 @@ class NodeMapTest(unittest.TestCase):
 
     def setUp(self):
         bridge.locks.clear()
-        self.saved = mock.patch.object(bridge, "dashboard", mock.Mock())
+        self.saved = mock.patch.object(bridge, "dashboard", mock.Mock(is_profile_removed=mock.Mock(return_value=False)))
         self.saved.start()
         self.addCleanup(self.saved.stop)
 

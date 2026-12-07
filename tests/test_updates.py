@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import io
+import json
 import os
 import stat
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 from zipfile import ZipFile, ZipInfo
 
 import support  # noqa: F401
+import dashboard_launcher as launcher
 import dashboard_updates as updates
 from dashboard_updates import PACKAGE_NAME, UpdateError
 
@@ -210,6 +213,71 @@ class UpdateManagerTest(unittest.TestCase):
             hint = manager.status()["install_hint"]
             self.assertIn("docker compose up -d --build", hint)
             self.assertIn(".env", hint)
+
+    def test_managed_restart_waits_for_operations_without_downloading_or_backing_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            request = root / "next-version"
+            backup = mock.Mock()
+            restarted = threading.Event()
+            manager = updates.UpdateManager(root, request, None, backup, restarted.set, allow_restart=True)
+            with mock.patch.object(updates, "stage_release") as download:
+                with manager.operation() as allowed:
+                    self.assertTrue(allowed)
+                    manager.start_restart(True)
+                    self.assertEqual(manager.status()["phase"], "restarting")
+                    self.assertFalse(request.exists())
+                    self.assertFalse(restarted.is_set())
+                    with manager.operation() as admitted:
+                        self.assertFalse(admitted)
+                    with self.assertRaises(UpdateError):
+                        manager.start_restart(True)
+                    with self.assertRaises(UpdateError):
+                        manager.start("99.0.0", True)
+                self.assertTrue(restarted.wait(5), "Restart did not finish after the radio operation drained")
+                self.assertEqual(json.loads(request.read_text("utf-8")), {"restart": True})
+                download.assert_not_called()
+                backup.assert_not_called()
+
+    def test_restart_requires_confirmation_and_a_compatible_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            request = root / "next-version"
+            restart = mock.Mock()
+            managed = updates.UpdateManager(root, request, None, None, restart, allow_restart=True)
+            legacy = updates.UpdateManager(root, request, None, None, restart)
+            unmanaged = updates.UpdateManager(root, None, None, None, restart, allow_restart=True)
+            with self.assertRaises(UpdateError):
+                managed.start_restart(False)
+            with self.assertRaises(UpdateError):
+                unmanaged.start_restart(True)
+            with self.assertRaises(UpdateError):
+                legacy.start_restart(True)
+            self.assertFalse(request.exists())
+            restart.assert_not_called()
+
+
+class LauncherRestartTest(unittest.TestCase):
+    def test_same_version_restart_keeps_the_active_package_and_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / PACKAGE_NAME
+            package.mkdir()
+            (package / "VERSION").write_text("1.4.0\n", "ascii")
+            request = root / "next-version"
+            request.write_text('{"restart": true}', "utf-8")
+            marker = root / "current-version.txt"
+            marker.write_text("1.4.0\n", "ascii")
+            with mock.patch.object(launcher, "launch") as launch, \
+                    mock.patch.object(launcher, "restore_database") as restore, \
+                    mock.patch.object(launcher, "write_atomic") as write, \
+                    mock.patch.object(launcher, "record_result") as record:
+                self.assertEqual(launcher.switch(package, request, marker, 8875), (package, launch.return_value))
+                launch.assert_called_once_with(package, request)
+                restore.assert_not_called()
+                write.assert_not_called()
+                record.assert_not_called()
+            self.assertFalse(request.exists())
 
 
 if __name__ == "__main__":

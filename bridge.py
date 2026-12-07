@@ -23,10 +23,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 from bleak import BleakScanner
-from meshcore import MeshCore
 from meshcore.events import EventType
 from meshcore_ble import connect_meshcore_ble
 from meshcore_contacts import parse_contact, save_contact
+from meshcore_serial import connect_meshcore_serial
 from meshcore_settings import read_meshcore_editor, write_meshcore_editor
 from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHTASTIC_ACTIONS
 from meshtastic_settings import EditableSettingsReadError, editable_settings, finish_editable_settings
@@ -216,6 +216,15 @@ class Disconnected(RuntimeError):
         super().__init__("The radio was disconnected before it finished connecting.")
 
 
+class RemovedRadio(ValueError):
+    def __init__(self):
+        super().__init__("This radio was removed. Add it again to use it.")
+
+
+async def radio_was_removed(key):
+    return dashboard is not None and await asyncio.to_thread(dashboard.is_profile_removed, ":".join(key))
+
+
 async def connect(key, *, retry=False):
     # A request that timed out may have left a connection opening on this port or Bluetooth address, as either
     # firmware. Wait for it: the radio can't take a second connection while it is busy with the first.
@@ -288,7 +297,7 @@ async def open_radio(key):
     if protocol == "meshtastic":
         radio = await open_meshtastic(key)
     elif transport == "usb":
-        radio = await MeshCore.create_serial(address, default_timeout=4)
+        radio = await connect_meshcore_serial(address)
     else:
         radio = await connect_meshcore_ble(address)
     if key in unwanted:
@@ -489,6 +498,8 @@ async def scan_nodes(key):
     lock = locks.setdefault(endpoint, asyncio.Lock())
     if key[0] == "meshtastic":
         async with lock:
+            if await radio_was_removed(key):
+                raise RemovedRadio()
             radio = await connect(key)
             return node_details(await asyncio.to_thread(radio.scan_nodes))
     if endpoint in node_scans:
@@ -511,6 +522,8 @@ async def scan_nodes(key):
             }
 
         async with lock:
+            if await radio_was_removed(key):
+                raise RemovedRadio()
             radio = await connect(key)
             await recover_meshcore_scope(radio.commands, ":".join(key))
             subscription = radio.subscribe(
@@ -652,9 +665,12 @@ async def read_node_map(key):
 
 async def execute(key, action, args, *, background=False, resume=False):
     endpoint = key[1:]
+    resuming = action == "overview" and resume and not background
+    if (action == "disconnect" or resuming) and await radio_was_removed(key):
+        raise RemovedRadio()
     if action == "disconnect":
         return await disconnect(key)
-    if action == "overview" and resume and not background:
+    if resuming:
         paused_bluetooth.discard(endpoint)  # Connect resumes a Bluetooth radio that Disconnect paused.
     if background and skip_background_read(key):
         return {"skipped": True}
@@ -665,6 +681,10 @@ async def execute(key, action, args, *, background=False, resume=False):
         return await scan_nodes(key)
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
     async with locks.setdefault(endpoint, asyncio.Lock()):
+        if await radio_was_removed(key):
+            if background:
+                return {"skipped": True}
+            raise RemovedRadio()
         if background and skip_background_read(key):
             return {"skipped": True}
         if action == "get_radio_settings":
@@ -678,6 +698,9 @@ async def execute(key, action, args, *, background=False, resume=False):
         if action in {"get_editable_settings", "set_editable_settings"}:
             return await editable_radio_settings(key, action, args)
         if action in CHANNEL_LIBRARY_ACTIONS:
+            if action == "scan_channel_library" and args.get("on_add") is True:
+                if not await asyncio.to_thread(dashboard.channel_import_pending, ":".join(key)):
+                    return {"skipped": True}
             library = ChannelLibrary(dashboard, key, await connect(key))
             if action == "scan_channel_library":
                 return await library.scan()
@@ -707,6 +730,24 @@ async def execute(key, action, args, *, background=False, resume=False):
         except Exception as exc:
             print(f"Local dashboard history write failed: {type(exc).__name__}", file=sys.stderr, flush=True)
             return {**result, "dashboard_error": "The radio replied, but the shared dashboard data could not be saved."}
+
+
+async def remove_radio_profile(key):
+    endpoint = key[1:]
+    radio_id = ":".join(key)
+    async with locks.setdefault(endpoint, asyncio.Lock()):
+        await asyncio.to_thread(dashboard.remove_profile, radio_id)
+        if await radio_was_removed(key):
+            target = bluetooth_targets.get(endpoint)
+            if target is not None and target.key == key:
+                bluetooth_targets.pop(endpoint)
+            if key in connecting:
+                unwanted.add(key)  # The connection task releases the radio when it finishes opening.
+            try:
+                await close(key)
+            except Exception as error:
+                print(f"Removed radio cleanup failed: {type(error).__name__}", file=sys.stderr, flush=True)
+        return await asyncio.to_thread(dashboard.snapshot)
 
 
 async def disconnect(key):
@@ -1209,7 +1250,9 @@ def update_dashboard(request):
     if op == "preferences":
         revision = dashboard.set_preferences(validated_preferences(request.get("preferences", {})))
     elif op == "profile":
-        revision = dashboard.set_profile(":".join(profile(request["id"])), validated_radio_label(request["label"]))
+        radio = ":".join(profile(request["id"]))
+        revision = dashboard.set_profile(radio, validated_radio_label(request["label"]))
+        return {"dashboard_revision": revision, "channel_import_pending": dashboard.channel_import_pending(radio)}
     elif op == "channel_scope":
         key = profile(request["radio"])
         slot, name, scope = request["slot"], request["channel_name"], request["scope"]
@@ -1342,13 +1385,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "Open the dashboard from its launcher, or paste the access key."}, 403)
         if not self.authorized():
             return
-        if self.path == "/api/updates/install":
+        if self.path in {"/api/updates/install", "/api/updates/restart"}:
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 if not 0 < length <= 8192:
                     raise ValueError("Invalid request size.")
                 request = json.loads(self.rfile.read(length))
-                updates.start(request.get("version"), request.get("confirm"))
+                if self.path == "/api/updates/restart":
+                    updates.start_restart(request.get("confirm"))
+                else:
+                    updates.start(request.get("version"), request.get("confirm"))
                 return self.reply({"accepted": True}, 202)
             except (AttributeError, ValueError, UpdateError) as error:
                 return self.reply({"error": str(error)}, 400)
@@ -1370,6 +1416,15 @@ class Handler(BaseHTTPRequestHandler):
     def apply_request(self, request):
         try:
             if self.path == "/api/dashboard-state":
+                if request.get("op") == "remove_profile":
+                    if request.get("confirm") is not True:
+                        raise ValueError("Confirm which saved radio to remove.")
+                    key = profile(request["id"])
+                    work = asyncio.run_coroutine_threadsafe(remove_radio_profile(key), loop)
+                    try:
+                        return self.reply(work.result(timeout=REQUEST_TIMEOUT))
+                    except TimeoutError:
+                        return self.reply({"error": "The radio is busy. Removal will finish when it becomes available."}, 504)
                 return self.reply(update_dashboard(request))
             action = request["action"]
             args = request.get("args", {})
@@ -1461,11 +1516,13 @@ def run_server():
                 closing.result(timeout=12)
             except TimeoutError:
                 closing.cancel()
-            restart_requested.set()
-            server.shutdown()
+            finally:
+                restart_requested.set()
+                server.shutdown()
 
         updates = UpdateManager(DATA_DIR, Path(handover) if handover else None,
-                                Path(activation) if activation else None, dashboard.backup, restart)
+                                Path(activation) if activation else None, dashboard.backup, restart,
+                                allow_restart=os.environ.get("MESH_DASHBOARD_MANAGED_RESTART") == "1")
         watcher = asyncio.run_coroutine_threadsafe(watch_bluetooth_connections(), loop)
         for address in SIGN_IN_URLS:
             print(f"Dashboard: {address}/#token={quote(token, safe='')}", flush=True)
