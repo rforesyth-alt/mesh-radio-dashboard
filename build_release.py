@@ -66,7 +66,7 @@ RUNTIME_PRUNE = (
     f"lib/python{PYTHON_VERSION}/tkinter/", f"lib/python{PYTHON_VERSION}/turtledemo/",
 )
 COMMON_FILES = (
-    "LICENSE", "README.md", "VERSION", "bridge.py", "build_release.py", "channel_library.py",
+    "LICENSE", "README.md", "VERSION", "bluetooth_signal.py", "bridge.py", "build_release.py", "channel_library.py",
     "dashboard_launcher.py", "dashboard_platform.py", "dashboard_store.py", "dashboard_updates.py",
     "index.html", "meshcore_ble.py", "meshcore_contacts.py", "meshcore_serial.py", "meshcore_settings.py",
     "meshtastic_radio.py", "meshtastic_settings.py", "requirements.in", "requirements.txt",

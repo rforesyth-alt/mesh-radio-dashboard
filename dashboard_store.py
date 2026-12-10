@@ -9,6 +9,9 @@ from uuid import uuid4
 
 
 SELECTED_RADIO = "radio.dashboard.selected"
+CONNECTION_EVENTS = {"connected", "reconnected", "lost", "failed", "disconnected", "removed"}
+CONNECTION_HISTORY_RETENTION = 1000
+CONNECTION_HISTORY_LIMIT = 200
 
 
 def encode(value):
@@ -41,6 +44,11 @@ class DashboardStore:
                 radio TEXT NOT NULL, id TEXT PRIMARY KEY, name TEXT NOT NULL, settings BLOB NOT NULL,
                 scope TEXT NOT NULL DEFAULT '', UNIQUE(radio, name, settings)
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS connection_history (
+                id INTEGER PRIMARY KEY, radio TEXT NOT NULL, label TEXT NOT NULL,
+                event TEXT NOT NULL, detail TEXT NOT NULL, time INTEGER NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS connection_history_time ON connection_history (time DESC, id DESC)")
 
     def backup(self, destination):
         with closing(sqlite3.connect(self.path)) as db, closing(sqlite3.connect(destination)) as copy:
@@ -129,6 +137,39 @@ class DashboardStore:
     def is_profile_removed(self, radio):
         with closing(sqlite3.connect(self.path)) as db:
             return self._profile_removed(db, radio)
+
+    def record_connection_event(self, radio, event, detail="", *, occurred_at=None):
+        """Keep a bounded chronological log separate from the shared dashboard snapshot."""
+        if event not in CONNECTION_EVENTS:
+            raise ValueError("Unknown connection event.")
+        timestamp = time.time_ns() // 1_000_000 if occurred_at is None else occurred_at
+        detail = " ".join(detail.split())[:500]
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            raw, = db.execute("SELECT value FROM dashboard").fetchone()
+            prior = db.execute("""SELECT label, event, detail, time FROM connection_history
+                WHERE radio=? ORDER BY time DESC, id DESC LIMIT 1""", (radio,)).fetchone()
+            label = json.loads(raw)["profiles"].get(radio, prior[0] if prior else radio)
+            # Background reads may keep trying an unavailable radio. Keep one recent entry for the same failure.
+            if (event == "failed" and prior and prior[:3] == (label, event, detail)
+                    and 0 <= timestamp - prior[3] < 60_000):
+                return
+            db.execute("INSERT INTO connection_history (radio, label, event, detail, time) VALUES (?, ?, ?, ?, ?)",
+                       (radio, label, event, detail, timestamp))
+            db.execute("""DELETE FROM connection_history WHERE id IN (
+                SELECT id FROM connection_history ORDER BY time DESC, id DESC LIMIT -1 OFFSET ?
+            )""", (CONNECTION_HISTORY_RETENTION,))
+
+    def connection_history(self, radio=None):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            if radio is None:
+                rows = db.execute("SELECT * FROM connection_history ORDER BY time DESC, id DESC LIMIT ?",
+                                  (CONNECTION_HISTORY_LIMIT,))
+            else:
+                rows = db.execute("""SELECT * FROM connection_history WHERE radio=?
+                    ORDER BY time DESC, id DESC LIMIT ?""", (radio, CONNECTION_HISTORY_LIMIT))
+            return [dict(row) for row in rows]
 
     def remove_profile(self, radio):
         """Remove the profile while keeping its inbox and saved channel data."""

@@ -149,18 +149,19 @@ new release's source code instead, as described under Docker.
 
 ## Channels and messages
 
-In **Messages**, use **Import channels and contacts** to load conversations
-and **Import inbox** to bring in messages queued by the radio. Turn on
-**Receive while open** for automatic inbox checks. Use **Find public channels**
-to look up community listings by name or place. Local radio coverage and
-settings determine whether you'll receive traffic.
+In **Messages**, open **Channel tools** to import channels and contacts or
+find public channels by name or place. Click **Import inbox** to bring in
+messages queued by the radio, or turn on **Receive while open** for automatic
+inbox checks. Local radio coverage and settings determine whether you'll
+receive traffic.
 
 Meshtastic radios don't keep a message queue, so the dashboard saves each
 Meshtastic message as soon as it arrives. Disconnecting, reconnecting, or
 updating doesn't lose them.
 
-To start a MeshCore direct message, click **Add contact** in **Messages** or
-in that radio’s **Operator Mode** pane. Paste a MeshCore contact link or the
+To start a MeshCore direct message, expand **Direct messages** below the
+message box and click **Add contact**. The radio’s **Operator Mode** pane
+also has an **Add contact** button. Paste a MeshCore contact link or the
 full 64-digit hexadecimal public key. You can name a contact added by key.
 The dashboard saves the contact on the selected radio and makes it available
 in Direct messages. The other person also needs your MeshCore contact to
@@ -261,11 +262,16 @@ The controls below each composer let you read the inbox or import channels
 and contacts. On MeshCore, **Send advert** announces that radio to nearby
 nodes or through repeaters, depending on the range you choose.
 The radio picker changes the active controls while each radio can stay
-connected. The dashboard retries Bluetooth connections that drop, whichever
-tab or radio you are viewing. A radio shows **Reconnecting** until it
-returns. Use **Disconnect** to pause retries before opening a different
-Bluetooth client, and **Connect and refresh** (**Connect** in Operator Mode)
-to resume.
+connected. The dashboard retries dropped Bluetooth and USB connections
+while the bridge is running. Reconnect a USB radio to its saved port. A
+radio shows **Reconnecting** until it returns. Use **Disconnect** to pause
+retries and **Connect and refresh** (**Connect** in Operator Mode) to resume.
+
+**Bluetooth signal** shows the most recent signal strength the computer
+heard from a radio's Bluetooth advertisement. Radios may stop advertising
+while connected. **Last packet signal** shows the LoRa signal instead.
+Open **Connection history** to see saved connection attempts, drops,
+reconnections, and disconnects. You can filter the list by radio.
 
 To stop monitoring a saved radio, select it in the radio picker and click
 **Remove radio**. Check the name and connection details before confirming.

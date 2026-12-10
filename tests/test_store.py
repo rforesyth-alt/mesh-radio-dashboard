@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import support  # noqa: F401
 from dashboard_store import DashboardStore, SELECTED_RADIO
@@ -102,9 +103,53 @@ class StoreTest(unittest.TestCase):
 
     def test_backup_copies_the_database(self):
         self.store.set_profile(RADIO, "Desk")
+        self.store.record_connection_event(RADIO, "connected")
         destination = Path(self.folder.name) / "backup.sqlite3"
         self.store.backup(destination)
-        self.assertEqual(DashboardStore(destination).snapshot()["profiles"], {RADIO: "Desk"})
+        backup = DashboardStore(destination)
+        self.assertEqual(backup.snapshot()["profiles"], {RADIO: "Desk"})
+        self.assertEqual(backup.connection_history(), self.store.connection_history())
+
+    def test_connection_history_survives_removal_without_changing_dashboard_revisions(self):
+        other = "meshtastic:ble:00:11:22:33:44:55"
+        self.store.set_profile(RADIO, "Desk")
+        revision = self.store.set_profile(other, "Mobile")
+        self.store.record_connection_event(RADIO, "connected", occurred_at=1000)
+        self.store.record_connection_event(other, "failed", "Adapter\n unavailable", occurred_at=2500)
+        self.store.record_connection_event(RADIO, "lost", occurred_at=2000)
+        self.assertEqual(self.store.snapshot(revision), {"revision": revision, "unchanged": True})
+        self.store.remove_profile(RADIO)
+        self.store.record_connection_event(RADIO, "removed", occurred_at=3000)
+
+        history = DashboardStore(self.store.path).connection_history()
+        self.assertEqual([event["event"] for event in history], ["removed", "failed", "lost", "connected"])
+        self.assertEqual(history[0]["label"], "Desk")
+        self.assertEqual(history[1], {"id": history[1]["id"], "radio": other, "label": "Mobile",
+                                      "event": "failed", "detail": "Adapter unavailable", "time": 2500})
+        self.assertEqual(self.store.connection_history(RADIO), [history[0], *history[2:]])
+
+    def test_connection_history_limits_repeated_failures_without_hiding_new_incidents(self):
+        self.store.record_connection_event(RADIO, "failed", "Port unavailable", occurred_at=1000)
+        self.store.record_connection_event(RADIO, "failed", "Port unavailable", occurred_at=2000)
+        self.store.record_connection_event(RADIO, "failed", "Port unavailable", occurred_at=61000)
+        self.store.record_connection_event(RADIO, "failed", "Connection timed out", occurred_at=62000)
+        self.store.record_connection_event(RADIO, "connected", occurred_at=63000)
+        self.store.record_connection_event(RADIO, "failed", "Connection timed out", occurred_at=64000)
+
+        self.assertEqual([entry["time"] for entry in self.store.connection_history(RADIO)],
+                         [64000, 63000, 62000, 61000, 1000])
+
+    def test_connection_history_retains_latest_events_and_limits_each_read(self):
+        with patch("dashboard_store.CONNECTION_HISTORY_RETENTION", 4), patch(
+                "dashboard_store.CONNECTION_HISTORY_LIMIT", 3):
+            for stamp in (1000, 2000, 5000, 4000, 3000, 500):
+                self.store.record_connection_event(RADIO, "connected", occurred_at=stamp)
+            self.store.record_connection_event(RADIO, "reconnected", occurred_at=5000)
+            events = self.store.connection_history()
+        retained = self.store.connection_history()
+        self.assertEqual([event["time"] for event in events], [5000, 5000, 4000])
+        self.assertEqual(events[0]["event"], "reconnected")
+        self.assertEqual([event["time"] for event in retained], [5000, 5000, 4000, 3000])
 
     def test_first_channel_import_stays_pending_until_a_complete_scan(self):
         self.store.migrate("old-browser", {RADIO: "Existing radio"}, {}, {})
@@ -196,6 +241,10 @@ class StoreTest(unittest.TestCase):
             db.execute("INSERT INTO dashboard VALUES (?, ?)", (12, json.dumps(old_state)))
 
         store = DashboardStore(path)
+        self.assertEqual(store.snapshot(), {"revision": 12, **old_state})
+        self.assertEqual(store.connection_history(), [])
+        store.record_connection_event(RADIO, "connected", occurred_at=1000)
+        self.assertEqual(store.connection_history()[0]["label"], "Desk")
         self.assertEqual(store.snapshot(), {"revision": 12, **old_state})
         self.assertEqual(store.remove_profile(RADIO), 13)
         self.assertTrue(store.is_profile_removed(RADIO))

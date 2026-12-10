@@ -338,7 +338,7 @@ class HttpTest(unittest.TestCase):
 
     def test_radio_status_needs_the_key(self):
         path = "/api/status?radio=meshtastic:ble:AA:BB:CC:DD:EE:FF"
-        with mock.patch.object(bridge, "paused_bluetooth", set()), mock.patch.object(bridge, "bluetooth_targets", {}), \
+        with mock.patch.object(bridge, "paused_endpoints", set()), mock.patch.object(bridge, "connection_targets", {}), \
                 mock.patch.object(bridge, "radios", {}):
             response, data = self.request("GET", path)
             self.assertEqual(response.status, 401)
@@ -347,6 +347,31 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(json.loads(data), {"connected": False, "reconnecting": False, "manual_disconnect": False,
                                             "address": "AA:BB:CC:DD:EE:FF", "protocol": "meshtastic"})
+
+    def test_connection_history_requires_the_key_and_can_filter_by_radio(self):
+        path = "/api/connection-history"
+        usb = "meshcore:usb:COM4"
+        bluetooth = "meshtastic:ble:AA:BB:CC:DD:EE:FF"
+        headers = {"X-Mesh-Token": TOKEN}
+        with tempfile.TemporaryDirectory() as folder:
+            store = DashboardStore(Path(folder) / "dashboard.sqlite3")
+            store.set_profile(usb, "Desk radio")
+            store.record_connection_event(usb, "connected", occurred_at=100)
+            store.record_connection_event(bluetooth, "lost", "The radio link dropped.", occurred_at=200)
+            with mock.patch.object(bridge, "dashboard", store):
+                response, data = self.request("GET", path)
+                self.assertEqual(response.status, 401)
+                self.assertTrue(json.loads(data)["auth_required"])
+                response, data = self.request("GET", path, headers=headers)
+                self.assertEqual(response.status, 200)
+                self.assertEqual([(row["radio"], row["event"]) for row in json.loads(data)["events"]],
+                                 [(bluetooth, "lost"), (usb, "connected")])
+                response, data = self.request("GET", f"{path}?radio={usb}", headers=headers)
+                self.assertEqual(response.status, 200)
+                rows = json.loads(data)["events"]
+                self.assertEqual([(row["radio"], row["label"]) for row in rows], [(usb, "Desk radio")])
+                response, _ = self.request("GET", f"{path}?radio=unknown", headers=headers)
+                self.assertEqual(response.status, 400)
 
 
 class SameUserTest(unittest.TestCase):
@@ -515,7 +540,8 @@ class ExecuteTest(unittest.TestCase):
         old = Radio("usb", key[2])
         bridge.radios[key] = old
         try:
-            with mock.patch.object(bridge, "MeshtasticRadio", Radio):
+            with mock.patch.object(bridge, "MeshtasticRadio", Radio), mock.patch.object(bridge, "connection_targets", {}), \
+                    mock.patch.object(bridge, "record_connection_event"):
                 device = asyncio.run(bridge.reconnect_meshtastic_config(key))
         finally:
             bridge.radios.pop(key, None)
@@ -593,7 +619,7 @@ class SlowConnectTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         for state in (bridge.radios, bridge.locks, bridge.connecting, bridge.unwanted, bridge.disconnecting,
-                      bridge.bluetooth_targets, bridge.paused_bluetooth, bridge.meshtastic_inboxes):
+                      bridge.connection_targets, bridge.paused_endpoints, bridge.meshtastic_inboxes):
             state.clear()
         self.addCleanup(self.stop_loop, runner)
 
@@ -603,7 +629,7 @@ class SlowConnectTest(unittest.TestCase):
         self.loop.call_soon_threadsafe(self.loop.stop)
         runner.join(2)
         self.loop.close()
-        for state in (bridge.radios, bridge.locks, bridge.unwanted, bridge.bluetooth_targets, bridge.paused_bluetooth,
+        for state in (bridge.radios, bridge.locks, bridge.unwanted, bridge.connection_targets, bridge.paused_endpoints,
                       bridge.meshtastic_inboxes):
             state.clear()
 
@@ -614,13 +640,13 @@ class SlowConnectTest(unittest.TestCase):
                 self.fail("Timed out waiting for the bridge")
             time.sleep(0.01)
 
-    def request(self, action="get_bat", radio=None, args=None):
+    def request(self, action="get_bat", radio=None, args=None, **extra):
         """Send an action the way the page does. The handler answers 504 and cancels the work after REQUEST_TIMEOUT."""
         replies = []
         handler = bridge.Handler.__new__(bridge.Handler)
         handler.path = "/api/action"
         handler.reply = lambda data, status=200: replies.append((status, data))
-        handler.apply_request({"action": action, "radio": radio or self.RADIO, "args": args or {}, "confirm": True})
+        handler.apply_request({"action": action, "radio": radio or self.RADIO, "args": args or {}, "confirm": True, **extra})
         return replies[0]
 
     def test_fast_connection_answers_its_own_request(self):
@@ -695,13 +721,14 @@ class SlowConnectTest(unittest.TestCase):
         self.assertNotIn(self.KEY, bridge.radios)
         self.assertNotIn("Could not connect", self.log.getvalue(), "A radio that Disconnect closed is not a failure")
 
-    def test_request_sent_after_disconnect_connects_again(self):
+    def test_explicit_connect_after_disconnect_opens_usb_again(self):
         usb = "meshtastic:usb:/dev/ttyACM0"
         self.assertEqual(self.request(radio=usb)[0], 504)
         self.assertEqual(self.request("disconnect", radio=usb), (200, {"connected": False}))
         bridge.REQUEST_TIMEOUT = 5
         threading.Timer(0.1, self.release.set).start()
         # It waits for the declined connection to close, then connects from scratch.
+        self.assertEqual(self.request("overview", radio=usb, resume=True)[0], 200)
         self.assertEqual(self.request(radio=usb), (200, {"event": "battery_info", "data": {"radio": 1}}))
         self.assertTrue(self.opened[0].closed)
 
@@ -721,9 +748,8 @@ class SlowConnectTest(unittest.TestCase):
         self.assertEqual(self.started, [], "A connection that Disconnect declined must not start")
         self.assertNotIn(self.KEY, bridge.radios)
 
-    def test_disconnect_waiting_its_turn_closes_a_connection_started_meanwhile(self):
-        # With no connection opening yet, Disconnect waits for the radio's lock. A request queued ahead of it
-        # can start a connection in that time, and time out before it finishes.
+    def test_disconnect_waiting_its_turn_pauses_usb_before_the_lock_is_released(self):
+        # A read queued ahead of Disconnect must observe the pause before trying to open the radio.
         usb = "meshtastic:usb:/dev/ttyACM0"
         lock = bridge.locks.setdefault(("usb", "/dev/ttyACM0"), asyncio.Lock())
         asyncio.run_coroutine_threadsafe(lock.acquire(), self.loop).result(1)
@@ -732,18 +758,15 @@ class SlowConnectTest(unittest.TestCase):
         reading = threading.Thread(target=lambda: replies.update(read=self.request(radio=usb)))
         reading.start()
         self.wait_until(lambda: len(lock._waiters or ()) == 1)  # The read is queued for the lock.
-        bridge.REQUEST_TIMEOUT = 3  # Disconnect must outlast the read's 504.
         disconnecting = threading.Thread(target=lambda: replies.update(disconnect=self.request("disconnect", radio=usb)))
         disconnecting.start()
         self.wait_until(lambda: len(lock._waiters or ()) == 2)  # Disconnect is queued behind it.
         self.loop.call_soon_threadsafe(lock.release)
         reading.join(5)
         disconnecting.join(5)
-        self.assertEqual(replies["read"][0], 504)
+        self.assertEqual(replies["read"], (400, {"error": bridge.CONNECTION_PAUSED}))
         self.assertEqual(replies["disconnect"], (200, {"connected": False}))
-        self.release.set()
-        self.wait_until(lambda: self.opened and self.opened[0].closed)
-        self.wait_until(lambda: not bridge.connecting)
+        self.assertEqual(self.started, [])
         self.assertEqual(bridge.radios, {})
 
     def test_disconnect_as_the_connection_finishes_closes_the_radio(self):
@@ -1185,7 +1208,7 @@ class LibraryExitTest(unittest.TestCase):
 
 
 class BluetoothRetryHarness(unittest.TestCase):
-    """Fake Meshtastic radios on a radio loop of their own, as in SlowConnectTest, with Bluetooth retries."""
+    """Fake Meshtastic radios on a radio loop of their own, as in SlowConnectTest, with connection retries."""
 
     RADIO = "meshtastic:ble:A59352A5-5136-A15A-2293-D8FD6529DB2F"
     KEY = bridge.profile(RADIO)
@@ -1195,6 +1218,7 @@ class BluetoothRetryHarness(unittest.TestCase):
         self.release.set()
         self.failure = None
         self.started, self.opened = [], []
+        self.missing_ports = set()
         test = self
 
         class FakeRadio:
@@ -1226,7 +1250,7 @@ class BluetoothRetryHarness(unittest.TestCase):
         updates = UpdateManager(Path(self.folder.name), None, None, None, None)
         for name, value in (("loop", self.loop), ("MeshtasticRadio", FakeRadio), ("REQUEST_TIMEOUT", 5),
                             ("dashboard", None), ("stopping", False), ("updates", updates),
-                            ("BLUETOOTH_CHECK_INTERVAL", 0.05)):
+                            ("CONNECTION_CHECK_INTERVAL", 0.05), ("missing_usb_ports", self.missing_ports.intersection)):
             patcher = mock.patch.object(bridge, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1239,7 +1263,7 @@ class BluetoothRetryHarness(unittest.TestCase):
 
     def clear(self):
         for state in (bridge.radios, bridge.locks, bridge.connecting, bridge.unwanted, bridge.disconnecting,
-                      bridge.bluetooth_targets, bridge.paused_bluetooth, bridge.meshtastic_inboxes):
+                      bridge.connection_targets, bridge.paused_endpoints, bridge.meshtastic_inboxes):
             state.clear()
 
     def stop(self, runner):
@@ -1248,7 +1272,8 @@ class BluetoothRetryHarness(unittest.TestCase):
             self.watcher.cancel()
             self.wait_until(self.watcher.done)
             asyncio.run_coroutine_threadsafe(asyncio.sleep(0.05), self.loop).result(1)
-        self.wait_until(lambda: not bridge.connecting and not bridge.disconnecting and not bridge.pending_closes)
+        self.wait_until(lambda: not (bridge.connecting or bridge.disconnecting or bridge.pending_closes
+                                    or bridge.connection_log_tasks))
         self.loop.call_soon_threadsafe(self.loop.stop)
         runner.join(2)
         self.loop.close()
@@ -1271,7 +1296,7 @@ class BluetoothRetryHarness(unittest.TestCase):
         return replies[0]
 
     def watch(self):
-        self.watcher = asyncio.run_coroutine_threadsafe(bridge.watch_bluetooth_connections(), self.loop)
+        self.watcher = asyncio.run_coroutine_threadsafe(bridge.watch_connections(), self.loop)
 
     def drop(self):
         """The radio drops the Bluetooth link by itself."""
@@ -1281,12 +1306,12 @@ class BluetoothRetryHarness(unittest.TestCase):
 class PauseTest(BluetoothRetryHarness):
     def test_disconnect_pauses_bluetooth_until_connect(self):
         self.assertEqual(self.request()[0], 200)
-        self.assertIn(self.KEY[1:], bridge.bluetooth_targets)
+        self.assertIn(self.KEY[1:], bridge.connection_targets)
         self.assertEqual(self.request("disconnect"), (200, {"connected": False}))
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(bridge.radio_status(self.KEY),
                          {"connected": False, "reconnecting": False, "manual_disconnect": True})
-        self.assertEqual(self.request(), (400, {"error": bridge.BLUETOOTH_PAUSED}))
+        self.assertEqual(self.request(), (400, {"error": bridge.CONNECTION_PAUSED}))
         self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
         self.assertEqual(self.request("overview", resume=True, background=True), (200, {"skipped": True}))
         self.assertEqual(len(self.started), 1)
@@ -1305,7 +1330,7 @@ class PauseTest(BluetoothRetryHarness):
         self.wait_until(lambda: len(self.started) == 2)
         self.assertEqual(self.request("disconnect"), (200, {"connected": False}))
         started = time.monotonic()
-        self.assertEqual(self.request(), (400, {"error": bridge.BLUETOOTH_PAUSED}))
+        self.assertEqual(self.request(), (400, {"error": bridge.CONNECTION_PAUSED}))
         self.assertLess(time.monotonic() - started, 1, "A paused radio's request waited for the declined connection")
         self.release.set()
 
@@ -1329,11 +1354,17 @@ class PauseTest(BluetoothRetryHarness):
         self.assertEqual(replies["read"], (200, {"event": "battery_info", "data": {"radio": 1}}))
         self.assertEqual(len(self.started), 2)
 
-    def test_usb_disconnect_does_not_pause(self):
+    def test_usb_disconnect_pauses_until_connect(self):
         usb = "meshtastic:usb:/dev/ttyACM0"
         self.assertEqual(self.request(radio=usb)[0], 200)
         self.assertEqual(self.request("disconnect", radio=usb), (200, {"connected": False}))
-        self.assertEqual(bridge.paused_bluetooth, set())
+        self.assertTrue(self.opened[0].closed)
+        self.assertIn(bridge.profile(usb)[1:], bridge.paused_endpoints)
+        self.assertNotIn(bridge.profile(usb)[1:], bridge.connection_targets)
+        self.assertEqual(self.request(radio=usb), (400, {"error": bridge.CONNECTION_PAUSED}))
+        self.assertEqual(self.request("overview", radio=usb, background=True), (200, {"skipped": True}))
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual(self.request("overview", radio=usb, resume=True)[0], 200)
         self.assertEqual(self.request(radio=usb)[0], 200)
         self.assertEqual(len(self.started), 2)
 
@@ -1373,7 +1404,7 @@ class RemoveRadioTest(BluetoothRetryHarness):
             self.assertEqual(removed["profiles"], {other: "USB"})
             self.assertTrue(self.opened[0].closed)
             self.assertFalse(self.opened[1].closed)
-            self.assertNotIn(self.KEY[1:], bridge.bluetooth_targets)
+            self.assertNotIn(self.KEY[1:], bridge.connection_targets)
             self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
             self.assertEqual(len(self.started), 2)
             store.set_profile(self.RADIO, "Bluetooth again")
@@ -1389,7 +1420,7 @@ class RemoveRadioTest(BluetoothRetryHarness):
             self.assertEqual(self.request()[0], 200)
             snapshot = asyncio.run_coroutine_threadsafe(bridge.remove_radio_profile(retired), self.loop).result(2)
             self.assertEqual(snapshot["profiles"], {self.RADIO: "Current firmware"})
-            self.assertEqual(bridge.bluetooth_targets[self.KEY[1:]].key, self.KEY)
+            self.assertEqual(bridge.connection_targets[self.KEY[1:]].key, self.KEY)
             self.assertFalse(self.opened[0].closed)
 
 
@@ -1438,7 +1469,7 @@ class RetryTest(BluetoothRetryHarness):
         time.sleep(0.3)
         self.assertEqual(len(self.started), 2)
         self.assertEqual(bridge.radios, {})
-        self.assertNotIn(self.KEY[1:], bridge.bluetooth_targets)
+        self.assertNotIn(self.KEY[1:], bridge.connection_targets)
         self.assertNotIn("Could not connect", self.log.getvalue())
 
     def test_exit_stops_retries_and_closes_one_connecting(self):
@@ -1476,13 +1507,15 @@ class RetryTest(BluetoothRetryHarness):
         self.assertEqual(self.request()[0], 200)
         self.drop()
         self.failure = RuntimeError("The Meshtastic radio isn't advertising over Bluetooth.")
-        self.watch()
-        target = bridge.bluetooth_targets[self.KEY[1:]]
-        self.wait_until(lambda: target.failures == 1)
-        time.sleep(0.5)
-        self.assertEqual(len(self.started), 2, "The next retry waits 4 seconds")
-        target.retry_at = 0  # Don't wait for it.
-        self.wait_until(lambda: target.failures == 2)
+        with mock.patch.object(bridge, "record_connection_event") as record:
+            self.watch()
+            target = bridge.connection_targets[self.KEY[1:]]
+            self.wait_until(lambda: target.failures == 1)
+            time.sleep(0.5)
+            self.assertEqual(len(self.started), 2, "The next retry waits 4 seconds")
+            target.retry_at = 0  # Don't wait for it.
+            self.wait_until(lambda: target.failures == 2)
+            self.assertEqual([call.args[1] for call in record.call_args_list], ["lost", "failed"])
         self.assertEqual(self.log.getvalue().count("Could not connect"), 1, "A radio out of range fills the log")
 
     def test_failed_retries_back_off_up_to_a_minute(self):
@@ -1492,11 +1525,11 @@ class RetryTest(BluetoothRetryHarness):
         self.drop()
         self.failure = RuntimeError("The Meshtastic radio isn't advertising over Bluetooth.")
         endpoint = self.KEY[1:]
-        target = bridge.bluetooth_targets[endpoint]
+        target = bridge.connection_targets[endpoint]
         delays = []
         with mock.patch.object(bridge, "monotonic", lambda: 1000.0):
             for _ in range(7):
-                asyncio.run_coroutine_threadsafe(bridge.retry_bluetooth(endpoint, target), self.loop).result(5)
+                asyncio.run_coroutine_threadsafe(bridge.retry_connection(endpoint, target), self.loop).result(5)
                 delays.append(target.retry_at - 1000.0)
         self.assertEqual(delays, [4, 8, 16, 32, 60, 60, 60])
 
@@ -1506,7 +1539,7 @@ class RetryTest(BluetoothRetryHarness):
         reason = "The Meshtastic radio isn't advertising over Bluetooth."
         self.failure = RuntimeError(reason)
         self.watch()
-        target = bridge.bluetooth_targets[self.KEY[1:]]
+        target = bridge.connection_targets[self.KEY[1:]]
         self.wait_until(lambda: target.failures == 1)
         self.failure = None  # Back in range.
         self.loop.call_soon_threadsafe(setattr, target, "retry_at", 0)
@@ -1525,7 +1558,7 @@ class RetryTest(BluetoothRetryHarness):
         self.release.clear()
         self.failure = RuntimeError("The Meshtastic radio isn't advertising over Bluetooth.")
         self.watch()
-        target = bridge.bluetooth_targets[self.KEY[1:]]
+        target = bridge.connection_targets[self.KEY[1:]]
         self.wait_until(lambda: len(self.started) == 2)  # The retry is connecting, slowly.
         time.sleep(0.3)  # Several watcher rounds.
         self.release.set()
@@ -1540,7 +1573,7 @@ class RetryTest(BluetoothRetryHarness):
                    "The Meshtastic radio connected over Bluetooth but didn't send its settings."]
         self.failure = RuntimeError(reasons[0])
         self.watch()
-        target = bridge.bluetooth_targets[self.KEY[1:]]
+        target = bridge.connection_targets[self.KEY[1:]]
         self.wait_until(lambda: target.failures == 1)
         self.failure = RuntimeError(reasons[1])  # Back in range, but failing differently.
         for failures in (2, 3):
@@ -1557,7 +1590,7 @@ class RetryTest(BluetoothRetryHarness):
         # The library's setup can end with a cancellation from its Bluetooth loop.
         self.failure = concurrent.futures.CancelledError()
         self.watch()
-        target = bridge.bluetooth_targets[self.KEY[1:]]
+        target = bridge.connection_targets[self.KEY[1:]]
         self.wait_until(lambda: target.failures == 1)
         time.sleep(0.3)
         self.assertEqual(len(self.started), 2, "The next retry waits 4 seconds")
@@ -1579,7 +1612,7 @@ class RetryTest(BluetoothRetryHarness):
 
         with mock.patch.object(bridge, "open_meshtastic", ends_cancelled):
             self.watch()
-            target = bridge.bluetooth_targets[self.KEY[1:]]
+            target = bridge.connection_targets[self.KEY[1:]]
             self.wait_until(lambda: target.failures == 1)
             time.sleep(0.3)
         self.assertEqual(len(attempts), 1, "The next retry waits 4 seconds")
@@ -1589,7 +1622,7 @@ class RetryTest(BluetoothRetryHarness):
         self.drop()
         self.failure = RuntimeError("The Meshtastic radio isn't advertising over Bluetooth.")
         self.watch()
-        target = bridge.bluetooth_targets[self.KEY[1:]]
+        target = bridge.connection_targets[self.KEY[1:]]
         self.wait_until(lambda: target.failures == 1)  # The next retry waits 4 seconds.
         # A request's connection outlives the request, then fails for another reason.
         self.release.clear()
@@ -1615,12 +1648,61 @@ class RetryTest(BluetoothRetryHarness):
         with mock.patch.object(bridge, "connect_meshcore_ble", open_ble):
             self.assertEqual(self.request(radio=other), (200, {"level": 1}))
         self.assertTrue(self.opened[0].closed)
-        self.assertEqual(bridge.bluetooth_targets[self.KEY[1:]].key, bridge.profile(other))
+        self.assertEqual(bridge.connection_targets[self.KEY[1:]].key, bridge.profile(other))
         self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
 
 
+class UsbRetryTest(BluetoothRetryHarness):
+    RADIO = "meshtastic:usb:COM12"
+    KEY = bridge.profile(RADIO)
+
+    def test_unplugged_port_is_detected_and_reconnects_when_it_returns(self):
+        bluetooth = BluetoothRetryHarness.RADIO
+        with mock.patch.object(bridge, "record_connection_event") as record:
+            self.assertEqual(self.request()[0], 200)
+            self.assertEqual(self.request(radio=bluetooth)[0], 200)
+            old_radio = self.opened[0]
+            self.missing_ports.add("COM12")
+            self.watch()
+
+            self.wait_until(lambda: bridge.radio_status(self.KEY)["reconnecting"])
+            self.assertTrue(old_radio.is_connected, "The SDK may still believe its port is open")
+            self.assertFalse(bridge.connected(self.KEY))
+            self.assertEqual(self.request("overview", background=True), (200, {"skipped": True}))
+            self.assertEqual(self.request(radio=bluetooth), (200, {"event": "battery_info", "data": {"radio": 1}}))
+            self.assertEqual(self.started.count(("usb", "COM12")), 1, "Do not reopen an absent port")
+
+            self.missing_ports.remove("COM12")
+            self.wait_until(lambda: bridge.connected(self.KEY))
+            self.assertTrue(old_radio.closed)
+            self.assertEqual(len(self.opened), 3)
+            self.assertEqual([call.args[1] for call in record.call_args_list if call.args[0] == self.KEY],
+                             ["connected", "lost", "reconnected"])
+
+    def test_never_connected_usb_radio_does_not_keep_retrying(self):
+        self.failure = OSError("The port is busy.")
+        self.assertEqual(self.request()[0], 400)
+        self.watch()
+        time.sleep(0.2)
+        self.assertEqual(self.started, [("usb", "COM12")])
+        self.assertFalse(bridge.radio_status(self.KEY)["reconnecting"])
+
+
+class UsbPortPresenceTest(unittest.TestCase):
+    def test_windows_checks_saved_com_port_without_opening_it(self):
+        with mock.patch.object(bridge.sys, "platform", "win32"), \
+                mock.patch.object(bridge.list_ports, "comports", return_value=[SimpleNamespace(device="COM12")]):
+            self.assertEqual(bridge.missing_usb_ports(["com12", "COM5"]), {"COM5"})
+
+    def test_unix_checks_saved_device_paths_including_symlinks(self):
+        by_id = "/dev/serial/by-id/usb-radio"
+        with mock.patch.object(bridge.sys, "platform", "linux"), \
+                mock.patch.object(bridge.os.path, "exists", side_effect=lambda path: path == by_id):
+            self.assertEqual(bridge.missing_usb_ports([by_id, "/dev/ttyACM0"]), {"/dev/ttyACM0"})
+
+
 class RunServerTest(unittest.TestCase):
-    def test_dashboard_watches_bluetooth_links_while_it_serves(self):
+    def test_dashboard_watches_radio_links_while_it_serves(self):
         loop = asyncio.new_event_loop()
         watched_on = []
         watching = threading.Event()
@@ -1659,7 +1741,7 @@ class RunServerTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.addCleanup(stop_loop)
         # No sign-in addresses, so the access key isn't printed.
-        with mock.patch.multiple(bridge, DashboardServer=Server, watch_bluetooth_connections=watch, loop=loop,
+        with mock.patch.multiple(bridge, DashboardServer=Server, watch_connections=watch, loop=loop,
                                  DATA_DIR=Path(folder.name), SIGN_IN_URLS=(), signal=mock.Mock(), stopping=False,
                                  dashboard=None, updates=None, token=None, radios={}, connecting={}, unwanted=set()), \
                 mock.patch.dict(os.environ):

@@ -19,7 +19,7 @@ RUN case "$(uname -m)" in x86_64|aarch64) ;; \
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes --only-binary :all: --no-deps -r requirements.txt
-COPY LICENSE README.md VERSION index.html bridge.py channel_library.py dashboard_launcher.py \
+COPY LICENSE README.md VERSION index.html bluetooth_signal.py bridge.py channel_library.py dashboard_launcher.py \
      dashboard_platform.py dashboard_store.py dashboard_updates.py meshcore_ble.py meshcore_contacts.py \
      meshcore_serial.py meshcore_settings.py meshtastic_radio.py meshtastic_settings.py ./
 COPY vendor/leaflet/leaflet.js vendor/leaflet/leaflet.css vendor/leaflet/LICENSE ./vendor/leaflet/

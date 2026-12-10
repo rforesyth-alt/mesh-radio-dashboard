@@ -17,13 +17,15 @@ import signal
 import socket
 import sys
 import threading
-from time import monotonic, time
+from time import monotonic, time, time_ns
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 from bleak import BleakScanner
 from meshcore.events import EventType
+from serial.tools import list_ports
+from bluetooth_signal import BluetoothSignals, advertisement_rssi, bluetooth_radio
 from meshcore_ble import connect_meshcore_ble
 from meshcore_contacts import parse_contact, save_contact
 from meshcore_serial import connect_meshcore_serial
@@ -80,9 +82,9 @@ CHANNEL_SCAN_TIMEOUT = 240
 OVERVIEW = ("send_appstart", "send_device_query", "get_bat", "get_stats_radio", "get_stats_core", "get_stats_packets")
 BACKGROUND_ACTIONS = {"overview", "get_msg", "get_lora_settings", "get_radio_settings", "get_meshtastic_device_config",
                       "node_map"}
-BLUETOOTH_CHECK_INTERVAL = 2
-BLUETOOTH_PAUSED = ("This radio was disconnected. Choose Connect and refresh (Connect in Operator Mode) to connect it "
-                    "again.")
+CONNECTION_CHECK_INTERVAL = 2
+CONNECTION_PAUSED = ("This radio was disconnected. Choose Connect and refresh (Connect in Operator Mode) to connect it "
+                     "again.")
 loop = asyncio.new_event_loop()
 radios = {}
 # Connections still opening, by radio. A radio library can't be stopped partway through connecting, so an attempt
@@ -98,10 +100,12 @@ disconnecting = {}
 pending_closes = set()
 stopping = False  # Set at exit, so no request opens a radio while the dashboard stops.
 locks = {}
-# Bluetooth radios to reconnect when their link drops, by Bluetooth address. Disconnect removes one.
-bluetooth_targets = {}
-# Bluetooth addresses that Disconnect paused. Nothing connects them again until Connect.
-paused_bluetooth = set()
+# Previously connected radios to reconnect, by physical endpoint. Disconnect removes one.
+connection_targets = {}
+connection_log_tasks = set()
+ble_signals = BluetoothSignals()
+# Physical endpoints that Disconnect paused. Nothing connects them again until Connect.
+paused_endpoints = set()
 # Meshtastic texts not yet read by "Read next inbox message", by radio. They are saved on arrival already.
 meshtastic_inboxes = {}
 node_scans = set()
@@ -113,13 +117,15 @@ token = None
 
 
 @dataclass
-class BluetoothTarget:
-    """A Bluetooth radio to reconnect if its link drops: which profile, when to try next, and the retry running."""
+class ConnectionTarget:
+    """The profile to reconnect and its pending recovery, if any."""
     key: tuple[str, str, str]
     retry_at: float = 0.0
     failures: int = 0
     task: asyncio.Task | None = None
     reason: str = ""  # The reason last printed for a failed retry.
+    dropped: bool = False
+    port_missing: bool = False
 
 
 def profile(value):
@@ -148,7 +154,8 @@ def active_profile(value):
 
 def connected(key):
     radio = radios.get(key)  # One lookup: request threads ask too, while the radio loop changes radios.
-    return radio is not None and bool(radio.is_connected)
+    target = connection_targets.get(key[1:]) if key else None
+    return radio is not None and bool(radio.is_connected) and not (target and target.key == key and target.dropped)
 
 
 async def close(key):
@@ -225,6 +232,27 @@ async def radio_was_removed(key):
     return dashboard is not None and await asyncio.to_thread(dashboard.is_profile_removed, ":".join(key))
 
 
+def record_connection_event(key, event, detail=""):
+    if dashboard is not None:
+        task = asyncio.create_task(save_connection_event(dashboard, ":".join(key), event, detail, time_ns() // 1_000_000))
+        connection_log_tasks.add(task)
+        task.add_done_callback(connection_log_tasks.discard)
+
+
+async def save_connection_event(store, radio, event, detail, occurred_at):
+    try:
+        await asyncio.to_thread(store.record_connection_event, radio, event, detail, occurred_at=occurred_at)
+    except Exception as error:
+        print(f"Could not save connection history: {type(error).__name__}", file=sys.stderr, flush=True)
+
+
+def connection_lost(target):
+    if not target.dropped:
+        target.dropped = True
+        detail = "The USB port disappeared." if target.port_missing else "The radio link dropped."
+        record_connection_event(target.key, "lost", detail)
+
+
 async def connect(key, *, retry=False):
     # A request that timed out may have left a connection opening on this port or Bluetooth address, as either
     # firmware. Wait for it: the radio can't take a second connection while it is busy with the first.
@@ -233,12 +261,17 @@ async def connect(key, *, retry=False):
         report_failure(earlier.get(key))
     if key[1:] in disconnecting:
         raise Disconnected()  # This request was already waiting for the radio when Disconnect was pressed.
-    if key[1:] in paused_bluetooth:
-        raise RuntimeError(BLUETOOTH_PAUSED)
+    if key[1:] in paused_endpoints:
+        raise RuntimeError(CONNECTION_PAUSED)
     if connected(key):
         return radios[key]
     if stopping:
         raise RuntimeError("The dashboard is stopping.")
+    target = connection_targets.get(key[1:])
+    if target is not None and target.key == key:
+        connection_lost(target)
+        if target.port_missing:
+            raise ConnectionError(f"The saved USB port {key[2]} is unavailable. Plug the radio back into that port.")
     attempt = connecting[key] = asyncio.create_task(open_radio(key))
     attempt.add_done_callback(lambda _: forget(key, retry))
     # Unlike awaiting the attempt, wait() leaves it running if this request times out. Stopping a radio library
@@ -265,13 +298,12 @@ def forget(key, retry=False):
         reason = str(error) or type(error).__name__
         if not (retry and retried_before(key, reason)):
             print(f"Could not connect to {':'.join(key)}: {reason}", file=sys.stderr, flush=True)
+            record_connection_event(key, "failed", reason)
 
 
 def retried_before(key, reason):
-    """A Bluetooth radio left out of range fails every retry. Say why once, not once a minute, and again when the
-    reason changes. A connection that a request started is still reported: the request may have timed out, and its
-    reason may differ."""
-    target = bluetooth_targets.get(key[1:])
+    """Report a retry failure once per reason. Always report a failure requested by the user."""
+    target = connection_targets.get(key[1:])
     if target is None or target.key != key:
         return False
     said = target.failures > 0 and target.reason == reason
@@ -283,14 +315,18 @@ async def open_radio(key):
     """Connect to a radio and keep it in radios. This runs as a task of its own, which nothing cancels."""
     protocol, transport, address = key
     endpoint = key[1:]
-    target = bluetooth_targets.get(endpoint)
+    target = connection_targets.get(endpoint)
     if target is not None and target.key != key:
-        # The other firmware profile takes this Bluetooth address over. Stop reconnecting the old one.
-        bluetooth_targets.pop(endpoint)
+        # The other firmware profile takes over this endpoint.
+        connection_targets.pop(endpoint)
+        record_connection_event(target.key, "disconnected", "Another profile took over this connection.")
+        target = None
     await close(key)
     for other in list(radios):
         if other != key and other[1:] == endpoint:
             await close(other)
+    if transport == "ble":
+        await ble_signals.wait_for_scan()
     if key in unwanted:
         # Closing the old radio can take a while. Don't start a connection that Disconnect or exit already declined.
         raise Disconnected()
@@ -310,8 +346,15 @@ async def open_radio(key):
     if protocol == "meshcore":
         radio.set_keep_channel_secrets(False)
     radios[key] = radio
-    if transport == "ble":
-        bluetooth_targets.setdefault(endpoint, BluetoothTarget(key))
+    if target is None:
+        connection_targets[endpoint] = ConnectionTarget(key)
+        record_connection_event(key, "connected")
+    else:
+        target.dropped = False
+        target.port_missing = False
+        target.failures = 0
+        target.retry_at = 0.0
+        record_connection_event(key, "reconnected")
     return radio
 
 
@@ -353,17 +396,18 @@ def journal_received(radio):
 
 
 def skip_background_read(key):
-    """Automatic reads leave alone a Bluetooth radio that Disconnect paused, or that is reconnecting by itself."""
+    """Automatic reads leave a paused or reconnecting radio alone."""
     endpoint = key[1:]
-    target = bluetooth_targets.get(endpoint)
-    return endpoint in paused_bluetooth or (target is not None and (target.key != key or not connected(key)))
+    target = connection_targets.get(endpoint)
+    return endpoint in paused_endpoints or (target is not None and (target.key != key or not connected(key)))
 
 
-async def retry_bluetooth(endpoint, target):
-    """Reconnect a Bluetooth radio whose link dropped. This goes through connect() like a request, so it never
+async def retry_connection(endpoint, target):
+    """Reconnect a radio whose link dropped. This goes through connect() like a request, so it never
     overlaps a request or another connection, and Disconnect or exit stops it the same way."""
     async with locks.setdefault(endpoint, asyncio.Lock()):
-        if bluetooth_targets.get(endpoint) is not target or connected(target.key) or not may_reconnect():
+        if (connection_targets.get(endpoint) is not target or target.port_missing
+                or connected(target.key) or not may_reconnect()):
             return
         try:
             await connect(target.key, retry=True)
@@ -384,27 +428,59 @@ def may_reconnect():
         return allowed
 
 
-async def watch_bluetooth_connections():
-    """Retry Bluetooth radios whose link dropped, until Disconnect or exit."""
+def missing_usb_ports(addresses):
+    """Find saved ports that disappeared even if their serial adapter still reports a connection."""
+    if sys.platform == "win32":
+        try:
+            present = {port.device.upper() for port in list_ports.comports()}
+        except OSError:
+            return None  # Keep the prior result when Windows cannot list ports.
+        return {address for address in addresses if address.upper() not in present}
+    return {address for address in addresses if address.startswith("/dev/") and not os.path.exists(address)}
+
+
+async def watch_connections():
+    """Retry established Bluetooth and USB radios whose links dropped, until Disconnect or exit."""
     while not stopping:
-        await asyncio.sleep(BLUETOOTH_CHECK_INTERVAL)
+        await asyncio.sleep(CONNECTION_CHECK_INTERVAL)
+        usb_links = {endpoint: (target, radios.get(target.key)) for endpoint, target in connection_targets.items()
+                     if endpoint[0] == "usb"}
+        if usb_links:
+            missing = await asyncio.to_thread(missing_usb_ports, [endpoint[1] for endpoint in usb_links])
+            if missing is not None:
+                for endpoint, (target, radio) in usb_links.items():
+                    # Discard stale results if the profile or the open connection changed during the probe.
+                    if connection_targets.get(endpoint) is not target or radios.get(target.key) is not radio:
+                        continue
+                    absent = endpoint[1] in missing
+                    if target.port_missing and not absent:
+                        target.retry_at = 0.0
+                    target.port_missing = absent
+                    if absent:
+                        connection_lost(target)
         now = monotonic()
-        for endpoint, target in bluetooth_targets.items():
+        for endpoint, target in connection_targets.items():
+            if not connected(target.key):
+                connection_lost(target)
             if target.task is not None and not target.task.done():
                 continue
             if connected(target.key):
                 target.failures = 0
                 target.retry_at = 0.0
-            elif now >= target.retry_at and not locks.setdefault(endpoint, asyncio.Lock()).locked():
-                target.task = asyncio.create_task(retry_bluetooth(endpoint, target))
+            elif not target.port_missing and now >= target.retry_at and not locks.setdefault(endpoint, asyncio.Lock()).locked():
+                target.task = asyncio.create_task(retry_connection(endpoint, target))
+        ble_targets = [target for target in connection_targets.values() if target.key[1] == "ble"]
+        if not (any(key[1] == "ble" for key in connecting) or
+                any(target.task and not target.task.done() for target in ble_targets)):
+            ble_signals.sample_if_due(BleakScanner, {target.key[2] for target in ble_targets if connected(target.key)})
 
 
 def radio_status(key):
     """What the page shows for a radio: connected, reconnecting by itself, or paused by Disconnect."""
     is_connected = connected(key)
     endpoint = key[1:] if key else None
-    paused = endpoint in paused_bluetooth
-    target = bluetooth_targets.get(endpoint)
+    paused = endpoint in paused_endpoints
+    target = connection_targets.get(endpoint)
     return {
         "connected": is_connected,
         "reconnecting": not is_connected and not paused and target is not None and target.key == key,
@@ -671,12 +747,12 @@ async def execute(key, action, args, *, background=False, resume=False):
     if action == "disconnect":
         return await disconnect(key)
     if resuming:
-        paused_bluetooth.discard(endpoint)  # Connect resumes a Bluetooth radio that Disconnect paused.
+        paused_endpoints.discard(endpoint)  # Connect resumes a radio that Disconnect paused.
     if background and skip_background_read(key):
         return {"skipped": True}
-    if endpoint in paused_bluetooth:
+    if endpoint in paused_endpoints:
         # Say so at once, instead of after waiting for the radio behind a connection that Disconnect declined.
-        raise RuntimeError(BLUETOOTH_PAUSED)
+        raise RuntimeError(CONNECTION_PAUSED)
     if action == "scan_nodes":
         return await scan_nodes(key)
     # Serialize profiles sharing one physical endpoint, while independent radios run concurrently.
@@ -736,27 +812,34 @@ async def remove_radio_profile(key):
     endpoint = key[1:]
     radio_id = ":".join(key)
     async with locks.setdefault(endpoint, asyncio.Lock()):
+        already_removed = await radio_was_removed(key)
         await asyncio.to_thread(dashboard.remove_profile, radio_id)
         if await radio_was_removed(key):
-            target = bluetooth_targets.get(endpoint)
+            target = connection_targets.get(endpoint)
             if target is not None and target.key == key:
-                bluetooth_targets.pop(endpoint)
+                connection_targets.pop(endpoint)
             if key in connecting:
                 unwanted.add(key)  # The connection task releases the radio when it finishes opening.
             try:
                 await close(key)
             except Exception as error:
                 print(f"Removed radio cleanup failed: {type(error).__name__}", file=sys.stderr, flush=True)
+            if not already_removed:
+                record_connection_event(key, "removed")
         return await asyncio.to_thread(dashboard.snapshot)
 
 
 async def disconnect(key):
     port = key[1:]
-    if key[1] == "ble":
-        # Stop reconnecting it by itself until Connect. Record this at once, even while a connection holds the lock.
-        paused_bluetooth.add(port)
-        bluetooth_targets.pop(port, None)
-    if attempts := opening(key):
+    # Pause right away, including when another request holds the endpoint lock.
+    was_paused = port in paused_endpoints
+    paused_endpoints.add(port)
+    target = connection_targets.pop(port, None)
+    attempts = opening(key)
+    if not was_paused:
+        affected = target.key if target else next(iter(attempts), key)
+        record_connection_event(affected, "disconnected")
+    if attempts:
         # Don't wait for a radio that is still connecting, or for its lock. It is closed as soon as it connects.
         unwanted.update(attempts)
         turn = asyncio.create_task(take_turn(port))
@@ -1098,15 +1181,13 @@ async def execute_command(key, action, args):
 
 
 async def discover():
-    from serial.tools import list_ports
     # Radios connect over USB. Skip other serial ports, such as a Mac's debug console and the ports
     # of paired Bluetooth headphones and speakers.
     results = [{"transport": "usb", "address": p.device, "label": p.description}
                for p in list_ports.comports() if p.vid is not None]
-    services = {"6e400001-b5a3-f393-e0a9-e50e24dcca9e": "meshcore",
-                "6ba1b218-15a8-461f-9fa8-5dcae273eafd": "meshtastic"}
     try:
-        found = await BleakScanner.discover(timeout=5, return_adv=True)
+        addresses = {address for transport, address in connection_targets if transport == "ble"}
+        found = await ble_signals.scan(BleakScanner, addresses)
     except Exception as exc:
         # Keep the serial ports when Bluetooth is off or unavailable.
         reason = str(exc) or type(exc).__name__
@@ -1114,13 +1195,14 @@ async def discover():
             reason = "this container has no Bluetooth. Add compose.bluetooth.yaml to use it."
         return {"devices": results, "bluetooth_error": reason}
     for device, adv in found.values():
-        label = adv.local_name or device.name or ""
-        protocol = next((services[u] for u in adv.service_uuids if u in services), None)
-        if not protocol:
-            protocol = next((p for p in ("meshcore", "meshtastic") if p in label.lower()), None)
+        label, protocol = bluetooth_radio(device, adv)
         if protocol:
-            results.append({"transport": "ble", "address": device.address,
-                            "label": label or device.address, "protocol": protocol})
+            result = {"transport": "ble", "address": device.address,
+                      "label": label or device.address, "protocol": protocol}
+            rssi = advertisement_rssi(adv)
+            if rssi is not None:
+                result["ble_rssi"] = rssi
+            results.append(result)
     return {"devices": results, "bluetooth_error": None}
 
 
@@ -1334,6 +1416,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(dashboard.snapshot(int(since) if since is not None else None))
             except (ValueError, TypeError):
                 return self.reply({"error": "Invalid dashboard revision."}, 400)
+        if parsed.path == "/api/connection-history":
+            radio = parse_qs(parsed.query).get("radio", [None])[0]
+            try:
+                radio = ":".join(profile(radio)) if radio is not None else None
+            except ValueError as error:
+                return self.reply({"error": str(error)}, 400)
+            return self.reply({"events": dashboard.connection_history(radio)})
         if parsed.path == "/api/channel-library":
             try:
                 radio = active_profile(parse_qs(parsed.query).get("radio", [None])[0])
@@ -1354,6 +1443,8 @@ class Handler(BaseHTTPRequestHandler):
         status = radio_status(key)
         if key:
             status.update(address=key[2], protocol=key[0])
+            if key[1] == "ble":
+                status.update(ble_signals.latest(key[2]))
         return self.reply(status)
 
     def health(self, challenge):
@@ -1484,6 +1575,8 @@ async def disconnect_radios():
     await asyncio.gather(*(close(key) for key in list(radios)), return_exceptions=True)
     if connecting:
         await asyncio.wait(list(connecting.values()))
+    if connection_log_tasks:
+        await asyncio.wait(tuple(connection_log_tasks), timeout=2)
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -1523,7 +1616,7 @@ def run_server():
         updates = UpdateManager(DATA_DIR, Path(handover) if handover else None,
                                 Path(activation) if activation else None, dashboard.backup, restart,
                                 allow_restart=os.environ.get("MESH_DASHBOARD_MANAGED_RESTART") == "1")
-        watcher = asyncio.run_coroutine_threadsafe(watch_bluetooth_connections(), loop)
+        watcher = asyncio.run_coroutine_threadsafe(watch_connections(), loop)
         for address in SIGN_IN_URLS:
             print(f"Dashboard: {address}/#token={quote(token, safe='')}", flush=True)
         try:
