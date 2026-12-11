@@ -1423,6 +1423,14 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 return self.reply({"error": str(error)}, 400)
             return self.reply({"events": dashboard.connection_history(radio)})
+        if parsed.path == "/api/telemetry":
+            params = parse_qs(parsed.query)
+            try:
+                radio = ":".join(profile(params.get("radio", [None])[0]))
+                minutes = int(params.get("minutes", ["15"])[0])
+                return self.reply({"samples": dashboard.telemetry_history(radio, minutes)})
+            except ValueError as error:
+                return self.reply({"error": str(error)}, 400)
         if parsed.path == "/api/channel-library":
             try:
                 radio = active_profile(parse_qs(parsed.query).get("radio", [None])[0])

@@ -151,6 +151,66 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(events[0]["event"], "reconnected")
         self.assertEqual([event["time"] for event in retained], [5000, 5000, 4000, 3000])
 
+    def test_overview_telemetry_keeps_latest_sample_per_bucket_without_changing_dashboard_revision(self):
+        base = 1_700_000_010_000
+        revision = self.store.set_profile(RADIO, "Desk")
+        for offset, rssi, received in ((5, -90, 26), (15, -84, 30), (10, -89, 27), (35, -81, 41)):
+            result = {
+                "get_stats_radio": {"event": "stats_radio", "data": {"last_rssi": rssi, "last_snr": 5.25,
+                                                                     "noise_floor": -113}},
+                "get_stats_packets": {"event": "stats_packets", "data": {"recv": received}},
+                "get_stats_core": {"event": "stats_core", "data": {"uptime_secs": 3456}},
+            }
+            with patch("dashboard_store.time.time_ns", return_value=(base + offset * 1000) * 1_000_000):
+                self.assertEqual(self.store.record_radio_result(RADIO, "overview", {}, result), result)
+
+        reopened = DashboardStore(self.store.path)
+        self.assertEqual(reopened.snapshot(revision), {"revision": revision, "unchanged": True})
+        self.assertEqual(reopened.telemetry_history(RADIO, 15, now=base + 40_000), [
+            {"time": base + 15_000, "rssi": -84, "snr": 5.25, "noise_floor": -113, "received": 30,
+             "uptime_secs": 3456},
+            {"time": base + 35_000, "rssi": -81, "snr": 5.25, "noise_floor": -113, "received": 41,
+             "uptime_secs": 3456},
+        ])
+
+    def test_overview_telemetry_uses_only_valid_readings_for_each_protocol(self):
+        now = 1_700_000_080_000
+        other = "meshtastic:ble:00:11:22:33:44:55"
+        result = {
+            "get_stats_radio": {"event": "stats_radio", "data": {"last_rssi": 0, "last_snr": 0, "noise_floor": -110,
+                                                                 "channel_utilization": 0}},
+            "get_stats_core": {"event": "stats_core", "data": {"tx_air_utilization": 1.25, "uptime_secs": True}},
+            "get_stats_packets": {"event": "command_error", "data": {"recv": 50}},
+        }
+        with patch("dashboard_store.time.time_ns", return_value=now * 1_000_000):
+            self.store.record_radio_result(RADIO, "overview", {}, result)
+            self.store.record_radio_result(other, "overview", {}, result)
+        result["get_stats_radio"]["data"]["channel_utilization"] = float("nan")
+        result["get_stats_core"]["data"]["tx_air_utilization"] = -1
+        with patch("dashboard_store.time.time_ns", return_value=(now + 35_000) * 1_000_000):
+            self.store.record_radio_result(other, "overview", {}, result)
+
+        self.assertEqual(self.store.telemetry_history(RADIO, 15, now=now + 35_000), [
+            {"time": now, "noise_floor": -110},
+        ])
+        self.assertEqual(self.store.telemetry_history(other, 15, now=now + 35_000), [
+            {"time": now, "channel_utilization": 0, "air_util_tx": 1.25},
+        ])
+
+    def test_telemetry_prunes_old_samples_across_radios_and_honors_the_requested_window(self):
+        base = 1_700_000_010_000
+        other = "meshcore:usb:COM5"
+        result = {"get_stats_packets": {"event": "stats_packets", "data": {"recv": 10}}}
+        for radio, stamp in ((other, base), (RADIO, base + 86_400_001)):
+            with patch("dashboard_store.time.time_ns", return_value=stamp * 1_000_000):
+                self.store.record_radio_result(radio, "overview", {}, result)
+
+        self.assertEqual(self.store.telemetry_history(other, 15, now=base), [])
+        self.assertEqual(self.store.telemetry_history(RADIO, 15, now=base + 86_400_001 + 16 * 60_000), [])
+        self.assertEqual(self.store.telemetry_history(RADIO, 60, now=base + 86_400_001 + 16 * 60_000), [
+            {"time": base + 86_400_001, "received": 10},
+        ])
+
     def test_first_channel_import_stays_pending_until_a_complete_scan(self):
         self.store.migrate("old-browser", {RADIO: "Existing radio"}, {}, {})
         self.store.set_profile(RADIO, "Same radio renamed")

@@ -348,6 +348,30 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(json.loads(data), {"connected": False, "reconnecting": False, "manual_disconnect": False,
                                             "address": "AA:BB:CC:DD:EE:FF", "protocol": "meshtastic"})
 
+    def test_telemetry_requires_the_key_and_selects_one_radio(self):
+        usb = "meshcore:usb:COM4"
+        headers = {"X-Mesh-Token": TOKEN}
+        path = f"/api/telemetry?radio={usb}&minutes=60"
+        with tempfile.TemporaryDirectory() as folder:
+            store = DashboardStore(Path(folder) / "dashboard.sqlite3")
+            store.record_radio_result(usb, "overview", {}, {
+                "get_stats_radio": {"event": "stats_radio", "data": {"last_rssi": -78, "noise_floor": -113}},
+                "get_stats_packets": {"event": "stats_packets", "data": {"recv": 22}},
+            })
+            with mock.patch.object(bridge, "dashboard", store):
+                response, _ = self.request("GET", path)
+                self.assertEqual(response.status, 401)
+                response, data = self.request("GET", path, headers=headers)
+                self.assertEqual(response.status, 200)
+                sample, = json.loads(data)["samples"]
+                self.assertIs(type(sample.pop("time")), int)
+                self.assertEqual(sample, {"rssi": -78, "noise_floor": -113, "received": 22})
+                other = "/api/telemetry?radio=meshtastic:usb:COM5&minutes=60"
+                response, data = self.request("GET", other, headers=headers)
+                self.assertEqual((response.status, json.loads(data)), (200, {"samples": []}))
+                response, _ = self.request("GET", path.replace("60", "1441"), headers=headers)
+                self.assertEqual(response.status, 400)
+
     def test_connection_history_requires_the_key_and_can_filter_by_radio(self):
         path = "/api/connection-history"
         usb = "meshcore:usb:COM4"

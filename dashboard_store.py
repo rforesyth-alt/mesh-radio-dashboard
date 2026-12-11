@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import closing
 import json
+import math
 import sqlite3
 import time
 from uuid import uuid4
@@ -12,6 +13,8 @@ SELECTED_RADIO = "radio.dashboard.selected"
 CONNECTION_EVENTS = {"connected", "reconnected", "lost", "failed", "disconnected", "removed"}
 CONNECTION_HISTORY_RETENTION = 1000
 CONNECTION_HISTORY_LIMIT = 200
+TELEMETRY_BUCKET_MS = 30_000
+TELEMETRY_RETENTION_MINUTES = 24 * 60
 
 
 def encode(value):
@@ -27,6 +30,45 @@ def inbox_for(state, radio):
 def message_signature(message):
     return (message.get("channel"), message.get("peer"), message.get("text"),
             message.get("time"), bool(message.get("out")))
+
+
+def overview_metrics(radio, result):
+    """Keep the radio's measured fields and drop absent or unsuccessful readings."""
+    def stats(section):
+        reply = result.get("get_" + section)
+        if isinstance(reply, dict) and reply.get("event") == section and isinstance(reply.get("data"), dict):
+            return reply["data"]
+        return {}
+
+    def finite(value):
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+
+    radio_stats = stats("stats_radio")
+    core = stats("stats_core")
+    if radio.startswith("meshtastic:"):
+        values = {"channel_utilization": radio_stats.get("channel_utilization"),
+                  "air_util_tx": core.get("tx_air_utilization")}
+        return {key: value for key, value in values.items() if finite(value) and 0 <= value <= 100}
+    if not radio.startswith("meshcore:"):
+        return {}
+
+    readings = {}
+    received = stats("stats_packets").get("recv")
+    if type(received) is int and received >= 0:
+        readings["received"] = received
+        uptime = core.get("uptime_secs")
+        if type(uptime) is int and uptime >= 0:
+            readings["uptime_secs"] = uptime
+    noise = radio_stats.get("noise_floor")
+    if finite(noise) and noise != 0:
+        readings["noise_floor"] = noise
+    rssi = radio_stats.get("last_rssi")
+    if received != 0 and finite(rssi) and rssi != 0:
+        readings["rssi"] = rssi
+    snr = radio_stats.get("last_snr")
+    if (readings.get("received", 0) > 0 or "rssi" in readings) and finite(snr):
+        readings["snr"] = snr
+    return readings
 
 
 class DashboardStore:
@@ -49,6 +91,11 @@ class DashboardStore:
                 event TEXT NOT NULL, detail TEXT NOT NULL, time INTEGER NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS connection_history_time ON connection_history (time DESC, id DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS radio_telemetry (
+                radio TEXT NOT NULL, bucket INTEGER NOT NULL, time INTEGER NOT NULL, data TEXT NOT NULL,
+                PRIMARY KEY (radio, bucket)
+            ) WITHOUT ROWID""")
+            db.execute("CREATE INDEX IF NOT EXISTS radio_telemetry_time ON radio_telemetry (time)")
 
     def backup(self, destination):
         with closing(sqlite3.connect(self.path)) as db, closing(sqlite3.connect(destination)) as copy:
@@ -170,6 +217,31 @@ class DashboardStore:
                 rows = db.execute("""SELECT * FROM connection_history WHERE radio=?
                     ORDER BY time DESC, id DESC LIMIT ?""", (radio, CONNECTION_HISTORY_LIMIT))
             return [dict(row) for row in rows]
+
+    def _record_telemetry(self, radio, readings):
+        stamp = time.time_ns() // 1_000_000
+        bucket = stamp // TELEMETRY_BUCKET_MS
+        cutoff = stamp - TELEMETRY_RETENTION_MINUTES * 60_000
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if self._profile_removed(db, radio):
+                return
+            db.execute("""INSERT INTO radio_telemetry (radio, bucket, time, data) VALUES (?, ?, ?, ?)
+                ON CONFLICT (radio, bucket) DO UPDATE SET time=excluded.time, data=excluded.data
+                WHERE excluded.time >= radio_telemetry.time""", (radio, bucket, stamp, encode(readings)))
+            db.execute("DELETE FROM radio_telemetry WHERE time < ?", (cutoff,))
+
+    def telemetry_history(self, radio, minutes, *, now=None):
+        """Return measured samples for one radio, ordered by their actual observation time."""
+        if type(minutes) is not int or not 1 <= minutes <= TELEMETRY_RETENTION_MINUTES:
+            raise ValueError("Choose a telemetry window from 1 to 1440 minutes.")
+        end = time.time_ns() // 1_000_000 if now is None else now
+        start = end - minutes * 60_000
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute("""SELECT time, data FROM radio_telemetry
+                WHERE radio=? AND bucket BETWEEN ? AND ? AND time BETWEEN ? AND ? ORDER BY bucket""",
+                (radio, start // TELEMETRY_BUCKET_MS, end // TELEMETRY_BUCKET_MS, start, end))
+            return [{"time": stamp, **json.loads(data)} for stamp, data in rows]
 
     def remove_profile(self, radio):
         """Remove the profile while keeping its inbox and saved channel data."""
@@ -350,6 +422,8 @@ class DashboardStore:
 
     def record_radio_result(self, radio, action, args, result):
         """Journal a successful radio operation before returning its HTTP response."""
+        if action == "overview" and (readings := overview_metrics(radio, result)):
+            self._record_telemetry(radio, readings)
         data = result.get("data") or {}
         event = result.get("event")
         if action == "get_msg" and event in {"channel_message", "contact_message"}:
