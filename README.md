@@ -23,8 +23,10 @@ offline once extracted.
 `SHA256SUMS.txt` in each release lists the checksum of every download in
 the table.
 
-Once the dashboard is open, click **Help** in its header for setup and
-messaging instructions.
+Read the [Mesh Radio Tool User Guide](USER-GUIDE.md) for setup and instructions
+for each dashboard page. In an extracted download, open **User Guide.html**
+beside the launcher to read it offline. In the dashboard, choose
+**Help → Open User Guide**.
 
 ### Windows
 

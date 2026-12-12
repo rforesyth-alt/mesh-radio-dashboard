@@ -133,11 +133,10 @@ class NodeMapPageTest(unittest.TestCase):
                       page_code(r"(?ms)^\$\('scanNodes'\)\.onclick=async\(\)=>\{.*?^\};"))
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
-    def test_list_text_is_unchanged_and_map_helpers_work(self):
-        # The list and the map share the role, path and last-heard text. These are the list's texts from before the map.
-        for line in ("const role=nearbyRole(node,core);", "path.textContent=nearbyPath(node);",
-                     "row.insertCell().textContent=nearbyHeard(node);"):
-            self.assertIn(line, function("renderNearbyNodes"))
+    def test_list_and_map_share_node_labels_and_map_helpers_work(self):
+        for line in ("const role=nearbyRole(node,core);", "nearbyPath(node);",
+                     "heard.textContent=nearbyHeard(node);"):
+            self.assertIn(line, function("buildNearbyRows"))
         code = "\n".join([
             page_code(r"(?m)^const earliestRadioTime=.*$"), page_code(r"(?m)^const ringSteps=.*$"),
             page_code(r"(?ms)^const nearbyRole=.*?;$"), page_code(r"(?ms)^const nearbyPath=.*?;$"),

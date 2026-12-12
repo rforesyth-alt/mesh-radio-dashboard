@@ -430,12 +430,15 @@ class _PendingText:
 
 
 class MeshtasticRadio:
+    _last_packet_signal = (None, None)
+
     def __init__(self, transport, address, on_message=None, *, messages=None):
         self.transport, self.address = transport, address
         self.messages = Queue() if messages is None else messages
         self.on_message = on_message
         self.interface = None
         pub.subscribe(self.receive, "meshtastic.receive.text")
+        pub.subscribe(self._receive_packet_signal, "meshtastic.receive")
         try:
             if transport == "usb":
                 from meshtastic.serial_interface import SerialInterface
@@ -444,7 +447,7 @@ class MeshtasticRadio:
                 self.interface = open_interface(DashboardBLEInterface, self._attach_interface,
                                                 address=address, timeout=20)
         except Exception as error:
-            self._unsubscribe_text()
+            self._unsubscribe_packets()
             problem = connection_problem(transport, address, error)
             if problem:
                 raise RuntimeError(problem) from error
@@ -461,14 +464,15 @@ class MeshtasticRadio:
         try:
             self.interface.close()
         finally:
-            self._unsubscribe_text()  # After the link closes, so texts that arrived meanwhile are still saved.
+            self._unsubscribe_packets()  # After the link closes, so texts that arrived meanwhile are still saved.
 
-    def _unsubscribe_text(self):
+    def _unsubscribe_packets(self):
         drained = Event()
 
         def unsubscribe():
             try:
                 pub.unsubscribe(self.receive, "meshtastic.receive.text")
+                pub.unsubscribe(self._receive_packet_signal, "meshtastic.receive")
             finally:
                 drained.set()
 
@@ -498,6 +502,23 @@ class MeshtasticRadio:
                 "details": entry.copy(),
             })
         return event("nearby_nodes", nodes=nodes)
+
+    def _receive_packet_signal(self, packet, interface):
+        if interface is not self.interface:
+            return
+        # Older firmware can omit the transport. The SDK omits default RSSI values from its packet dictionary.
+        rssi = packet.get("rxRssi")
+        if type(rssi) is not int or rssi == 0 or packet.get("viaMqtt"):
+            return
+        transport = packet.get("transportMechanism", "TRANSPORT_LORA")
+        if transport not in ("TRANSPORT_LORA", "TRANSPORT_LORA_ALT1", "TRANSPORT_LORA_ALT2", "TRANSPORT_LORA_ALT3"):
+            return
+        local = getattr(getattr(interface, "myInfo", None), "my_node_num", None)
+        sender = packet.get("from")
+        if local is None or type(sender) is not int or sender <= 0 or sender == local:
+            return
+        snr = packet.get("rxSnr")
+        self._last_packet_signal = (rssi, snr if type(snr) in (int, float) and isfinite(snr) else None)
 
     def receive(self, packet, interface):
         if interface is not self.interface:
@@ -828,11 +849,22 @@ class MeshtasticRadio:
         if action == "get_stats_core":
             return event("stats_core", uptime_secs=metrics.get("uptimeSeconds"), tx_air_utilization=metrics.get("airUtilTx"))
         if action == "get_stats_radio":
-            return event("stats_radio", channel_utilization=metrics.get("channelUtilization"))
+            rssi, snr = self._last_packet_signal
+            return event("stats_radio", channel_utilization=metrics.get("channelUtilization"),
+                         last_rssi=rssi, last_snr=snr)
         if action == "get_contacts":
-            return {"event": "contacts", "data": {
-                key: {"adv_name": entry.get("user", {}).get("longName", key)}
-                for key, entry in (iface.nodes or {}).items() if key != user.get("id")}}
+            contacts = {}
+            for key, entry in (iface.nodes or {}).items():
+                if key == user.get("id"):
+                    continue
+                remote_user = entry.get("user", {})
+                contacts[key] = {
+                    "adv_name": remote_user.get("longName") or remote_user.get("shortName") or key,
+                    "short_name": remote_user.get("shortName"),
+                    "role": remote_user.get("role"),
+                    "last_heard": entry.get("lastHeard"),
+                }
+            return {"event": "contacts", "data": contacts}
         if action == "get_channel":
             index = args["channel_idx"]
             if not 0 <= index < len(local.channels):

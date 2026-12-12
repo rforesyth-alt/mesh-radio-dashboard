@@ -191,11 +191,32 @@ class StoreTest(unittest.TestCase):
             self.store.record_radio_result(other, "overview", {}, result)
 
         self.assertEqual(self.store.telemetry_history(RADIO, 15, now=now + 35_000), [
-            {"time": now, "noise_floor": -110},
+            {"time": now, "noise_floor": -110, "channel_utilization": 0},
         ])
         self.assertEqual(self.store.telemetry_history(other, 15, now=now + 35_000), [
             {"time": now, "channel_utilization": 0, "air_util_tx": 1.25},
         ])
+
+    def test_overview_telemetry_keeps_reported_signal_and_channel_use_for_either_firmware(self):
+        now = 1_700_000_080_000
+        other = "meshtastic:usb:COM7"
+        for radio, rssi, usage in ((RADIO, -104, 25), (other, 9, 3.405)):
+            result = {"get_stats_radio": {"event": "stats_radio", "data": {
+                "last_rssi": rssi, "last_snr": 0, "channel_utilization": usage}}}
+            with patch("dashboard_store.time.time_ns", return_value=now * 1_000_000):
+                self.store.record_radio_result(radio, "overview", {}, result)
+            self.assertEqual(self.store.telemetry_history(radio, 15, now=now), [
+                {"time": now, "rssi": rssi, "snr": 0, "channel_utilization": usage},
+            ])
+
+        # An older MeshCore companion reports airtime counters without a channel use percentage.
+        result = {"get_stats_radio": {"event": "stats_radio", "data": {
+            "last_rssi": -87, "tx_air_secs": 12, "rx_air_secs": 34}}}
+        with patch("dashboard_store.time.time_ns", return_value=(now + 35_000) * 1_000_000):
+            self.store.record_radio_result(RADIO, "overview", {}, result)
+        self.assertEqual(self.store.telemetry_history(RADIO, 15, now=now + 35_000)[-1], {
+            "time": now + 35_000, "rssi": -87,
+        })
 
     def test_telemetry_prunes_old_samples_across_radios_and_honors_the_requested_window(self):
         base = 1_700_000_010_000

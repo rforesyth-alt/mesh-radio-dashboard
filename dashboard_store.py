@@ -45,15 +45,28 @@ def overview_metrics(radio, result):
 
     radio_stats = stats("stats_radio")
     core = stats("stats_core")
-    if radio.startswith("meshtastic:"):
-        values = {"channel_utilization": radio_stats.get("channel_utilization"),
-                  "air_util_tx": core.get("tx_air_utilization")}
-        return {key: value for key, value in values.items() if finite(value) and 0 <= value <= 100}
-    if not radio.startswith("meshcore:"):
+    meshcore = radio.startswith("meshcore:")
+    if not (meshcore or radio.startswith("meshtastic:")):
         return {}
 
     readings = {}
+    utilization = radio_stats.get("channel_utilization")
+    if finite(utilization) and 0 <= utilization <= 100:
+        readings["channel_utilization"] = utilization
+
     received = stats("stats_packets").get("recv")
+    rssi = radio_stats.get("last_rssi")
+    if received != 0 and finite(rssi) and rssi != 0:
+        readings["rssi"] = rssi
+    snr = radio_stats.get("last_snr")
+    if ("rssi" in readings or (meshcore and type(received) is int and received > 0)) and finite(snr):
+        readings["snr"] = snr
+    if not meshcore:
+        airtime = core.get("tx_air_utilization")
+        if finite(airtime) and 0 <= airtime <= 100:
+            readings["air_util_tx"] = airtime
+        return readings
+
     if type(received) is int and received >= 0:
         readings["received"] = received
         uptime = core.get("uptime_secs")
@@ -62,12 +75,6 @@ def overview_metrics(radio, result):
     noise = radio_stats.get("noise_floor")
     if finite(noise) and noise != 0:
         readings["noise_floor"] = noise
-    rssi = radio_stats.get("last_rssi")
-    if received != 0 and finite(rssi) and rssi != 0:
-        readings["rssi"] = rssi
-    snr = radio_stats.get("last_snr")
-    if (readings.get("received", 0) > 0 or "rssi" in readings) and finite(snr):
-        readings["snr"] = snr
     return readings
 
 

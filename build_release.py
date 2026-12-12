@@ -19,6 +19,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from dashboard_platform import RELEASE_TARGETS  # noqa: E402
+from user_guide import OFFLINE_FILE, SOURCE, render_user_guide
 
 PACKAGE_NAME = "Mesh Radio Dashboard"
 PYTHON_VERSION = "3.14"
@@ -69,7 +70,7 @@ COMMON_FILES = (
     "LICENSE", "README.md", "VERSION", "bluetooth_signal.py", "bridge.py", "build_release.py", "channel_library.py",
     "dashboard_launcher.py", "dashboard_platform.py", "dashboard_store.py", "dashboard_updates.py",
     "index.html", "meshcore_ble.py", "meshcore_contacts.py", "meshcore_serial.py", "meshcore_settings.py",
-    "meshtastic_radio.py", "meshtastic_settings.py", "requirements.in", "requirements.txt",
+    "meshtastic_radio.py", "meshtastic_settings.py", "requirements.in", "requirements.txt", SOURCE, "user_guide.py",
     "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css", "vendor/leaflet/LICENSE",
 )
 LAUNCHERS = {
@@ -234,6 +235,7 @@ def build(target, destination):
         for filename in COMMON_FILES + LAUNCHERS[target]:
             (bundle / filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / filename, bundle / filename)
+        (bundle / OFFLINE_FILE).write_bytes(render_user_guide(bundle))
         if target == "windows-x64":
             add_windows_runtime(build_dir, bundle)
         else:

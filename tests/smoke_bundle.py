@@ -73,6 +73,9 @@ def main(package):
         assert status == 200 and json.loads(body)["current"] == version, body
         status, body = get("/")
         assert status == 200 and b"@@" not in body, "The page was not filled in."
+        assert b'href="/user-guide"' in body, "The dashboard Help link is missing."
+        status, body = get("/user-guide")
+        assert status == 200 and body == (package / "User Guide.html").read_bytes(), "The offline guide is missing."
         status, body = get("/vendor/leaflet/leaflet.js")
         assert status == 200 and body == (package / "vendor/leaflet/leaflet.js").read_bytes(), "The map library is missing."
         print(f"Bundle {version} started and answered on {sys.platform}.")

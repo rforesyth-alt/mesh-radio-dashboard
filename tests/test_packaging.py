@@ -4,7 +4,12 @@
 import ast
 import hashlib
 import re
+import tarfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
 
 import support
 import build_release
@@ -47,6 +52,29 @@ def docker_copies():
 
 
 class PackagingTest(unittest.TestCase):
+    def test_all_release_archives_contain_the_offline_guide(self):
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(build_release, "add_windows_runtime"),
+            patch.object(build_release, "add_standalone_runtime"),
+            patch.object(build_release, "add_upstream_sources"),
+        ):
+            for target, (_, extension, _) in build_release.RELEASE_TARGETS.items():
+                with self.subTest(target=target):
+                    archive = Path(temporary) / (target + extension)
+                    build_release.build(target, archive)
+                    name = f"{build_release.PACKAGE_NAME}/User Guide.html"
+                    if extension == ".zip":
+                        with ZipFile(archive) as package:
+                            html = package.read(name)
+                    else:
+                        with tarfile.open(archive) as package:
+                            html = package.extractfile(name).read()
+                    self.assertIn(b'<a href="#operator-mode">Operator Mode</a>', html)
+                    self.assertIn(b'<h2 id="operator-mode">Operator Mode</h2>', html)
+                    self.assertIn(b"<table>", html)
+                    self.assertNotIn(b'href="README.md"', html)
+
     def test_downloads_include_every_program_file(self):
         needed = program_files("bridge.py") | program_files("dashboard_launcher.py") | program_files("build_release.py")
         self.assertLessEqual({"channel_library.py", "meshcore_ble.py", "meshcore_contacts.py"}, needed)

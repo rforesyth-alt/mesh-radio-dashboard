@@ -1077,6 +1077,73 @@ class BluetoothSetupTest(unittest.TestCase):
         self.assertLess(took, 3, "The step had its own time limit, past the setup deadline")
 
 
+class PacketSignalTest(unittest.TestCase):
+    class Interface:
+        def __init__(self, devPath, timeout):
+            self.myInfo = SimpleNamespace(my_node_num=LOCAL)
+            self.localNode = None
+            self.nodes = {}
+
+        def getMyNodeInfo(self):
+            return {"deviceMetrics": {"channelUtilization": 12.5}, "snr": -9}
+
+        def close(self):
+            pass
+
+    def open_radio(self, on_message=None):
+        with mock.patch("meshtastic.serial_interface.SerialInterface", self.Interface):
+            return MeshtasticRadio("usb", "/dev/ttyACM0", on_message)
+
+    def report(self, device, topic="position", **fields):
+        packet = {"from": 0xABCD, "rxRssi": -90, "rxSnr": -2.25, "transportMechanism": "TRANSPORT_LORA"}
+        packet.update(fields)
+        pub.sendMessage(f"meshtastic.receive.{topic}", packet=packet, interface=device.interface)
+
+    def test_last_packet_signal_comes_from_all_local_lora_packets(self):
+        saved = []
+        device = self.open_radio(lambda message: saved.append(message) or message)
+        self.addCleanup(device.close)
+        self.assertIsNone(device.run("get_stats_radio")["data"].get("last_rssi"))
+
+        self.report(device)
+        self.assertEqual(device.run("get_stats_radio")["data"],
+                         {"channel_utilization": 12.5, "last_rssi": -90, "last_snr": -2.25})
+
+        self.report(device, "text", rxRssi=-84, rxSnr=None, to=LOCAL, decoded={"text": "hello"})
+        self.assertEqual(device.run("get_stats_radio")["data"],
+                         {"channel_utilization": 12.5, "last_rssi": -84, "last_snr": None})
+        self.assertEqual([message["data"]["text"] for message in saved], ["hello"])
+
+        self.report(device, rxRssi=9)
+        self.assertEqual(device.run("get_stats_radio")["data"]["last_rssi"], 9)
+
+    def test_non_lora_and_unmeasured_packets_leave_the_last_signal_in_place(self):
+        device = self.open_radio()
+        self.addCleanup(device.close)
+        self.report(device)
+        for fields in ({"from": LOCAL}, {"from": 0}, {"viaMqtt": True},
+                       {"transportMechanism": "TRANSPORT_MQTT"}, {"transportMechanism": "TRANSPORT_API"},
+                       {"rxRssi": 0}, {"rxRssi": None}, {"rxRssi": True}):
+            with self.subTest(fields=fields):
+                self.report(device, **({"rxRssi": -73} | fields))
+                self.assertEqual(device.run("get_stats_radio")["data"].get("last_rssi"), -90)
+
+    def test_signal_is_local_to_each_connection_and_stops_on_close(self):
+        first = self.open_radio()
+        second = self.open_radio()
+        self.addCleanup(second.close)
+        try:
+            self.report(first)
+            self.assertEqual(first.run("get_stats_radio")["data"].get("last_rssi"), -90)
+            self.assertIsNone(second.run("get_stats_radio")["data"].get("last_rssi"))
+        finally:
+            first.close()
+
+        self.report(first, rxRssi=-55)
+        self.assertEqual(first.run("get_stats_radio")["data"].get("last_rssi"), -90)
+        self.assertIsNone(second.run("get_stats_radio")["data"].get("last_rssi"))
+
+
 class SetupTextsTest(unittest.TestCase):
     """Texts the library hands over while the radio connects or closes are saved too."""
 
@@ -1194,6 +1261,28 @@ class SetNameTest(unittest.TestCase):
         device.interface.getMyNodeInfo = lambda: {}
         self.assertEqual(device.run("set_name", name="  Hilltop  ")["event"], "command_ok")
         device.interface.localNode.setOwner.assert_called_once_with(long_name="Hilltop")
+
+
+class ContactsTest(unittest.TestCase):
+    def test_contacts_include_reported_roles_and_exclude_the_local_node(self):
+        device = radio()
+        device.interface.localNode = mock.Mock()
+        device.interface.getMyNodeInfo = lambda: {"user": {"id": "!00000001"}}
+        device.interface.nodes = {
+            "!00000001": {"user": {"longName": "Local radio"}},
+            "!00000002": {
+                "user": {"longName": "Hilltop", "shortName": "HILL", "role": "ROUTER"},
+                "lastHeard": 1700000000,
+            },
+            "!00000003": {"user": {"shortName": "TRK"}},
+            "!00000004": {},
+        }
+
+        self.assertEqual(device.run("get_contacts"), {"event": "contacts", "data": {
+            "!00000002": {"adv_name": "Hilltop", "short_name": "HILL", "role": "ROUTER", "last_heard": 1700000000},
+            "!00000003": {"adv_name": "TRK", "short_name": "TRK", "role": None, "last_heard": None},
+            "!00000004": {"adv_name": "!00000004", "short_name": None, "role": None, "last_heard": None},
+        }})
 
 
 class LoRaSettingsTest(unittest.TestCase):

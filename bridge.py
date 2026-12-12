@@ -36,6 +36,7 @@ from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir
 from dashboard_store import DashboardStore
 from channel_library import ACTIONS as CHANNEL_LIBRARY_ACTIONS, ChannelLibrary, save_manual_channel
 from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, UpdateManager
+from user_guide import OFFLINE_FILE, render_user_guide
 
 PORT = int(os.environ.get("MESH_DASHBOARD_PORT", "8765"))
 URL = f"http://127.0.0.1:{PORT}"
@@ -1386,6 +1387,15 @@ class Handler(BaseHTTPRequestHandler):
             page = page.replace(b"@@APP_VERSION@@", escape(VERSION).encode("ascii"))
             page = page.replace(b"@@PLATFORM@@", PAGE_PLATFORM.encode("ascii"))
             return self.reply(page, kind="text/html; charset=utf-8")
+        if parsed.path == "/user-guide":
+            directory = Path(__file__).parent
+            packaged = directory / OFFLINE_FILE
+            try:
+                body = packaged.read_bytes() if packaged.is_file() else render_user_guide(directory)
+            except OSError:
+                return self.reply({"error": "User guide unavailable."}, 404)
+            return self.reply(body, kind="text/html; charset=utf-8",
+                              headers={"Cross-Origin-Resource-Policy": "same-origin"})
         if parsed.path in STATIC_FILES:
             # The map library. <script> and <link> can't send the access key, and the files are public code.
             name, kind = STATIC_FILES[parsed.path]
