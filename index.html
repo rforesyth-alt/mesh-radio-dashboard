@@ -7858,7 +7858,7 @@ $('operatorMode').onclick=()=>{
   tab('Operator Mode');
 };
 
-let discovered=null;
+let discovered=null,detectedRadio=null;
 function renderDiscoveredRadios(){
   const transport=$('radioTransport').value,usb=transport==='usb';
   const devices=discovered?.devices.filter(device=>device.transport===transport)??[];
@@ -7880,11 +7880,11 @@ function renderDiscoveredRadios(){
   $('discoveryNotice').textContent=notes.join(' ');
 }
 function clearDetectedRadio(){
-  const choice=$('foundRadios').value;
-  if(!choice)return;
-  const previous=discovered?.devices.find(device=>device.address===choice);
-  if($('radioLabel').value===previous?.label.slice(0,40))$('radioLabel').value='';
-  if($('radioAddress').value===choice)$('radioAddress').value='';
+  // The picker already has its new value when change fires. Keep manual edits.
+  if(!detectedRadio)return;
+  if($('radioLabel').value===detectedRadio.label.slice(0,40))$('radioLabel').value='';
+  if($('radioAddress').value===detectedRadio.address)$('radioAddress').value='';
+  detectedRadio=null;
 }
 $('radioTransport').onchange=()=>{
   clearDetectedRadio();
@@ -7904,7 +7904,8 @@ $('discoverRadios').onclick=async()=>{
 };
 $('foundRadios').onchange=()=>{
   const d=discovered?.devices.find(device=>device.transport===$('radioTransport').value&&device.address===$('foundRadios').value);
-  if(!d)return;
+  if(!d)return clearDetectedRadio();
+  detectedRadio=d;
   $('radioLabel').value=d.label.slice(0,40);
   $('radioAddress').value=d.address;
   if(d.protocol)$('radioProtocol').value=d.protocol;
@@ -8076,6 +8077,7 @@ $('radioForm').onsubmit=async e=>{
   else profiles.push({id,label});
   localStorage.setItem('radio.dashboard.profiles',JSON.stringify(profiles));
   $('radioForm').reset();
+  detectedRadio=null;
   $('discoveryNotice').textContent='';
   discovered=null;
   renderDiscoveredRadios();
