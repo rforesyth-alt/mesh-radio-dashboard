@@ -31,11 +31,23 @@ main.operator-active{max-width:1440px}.operator-panel{display:flex;flex-directio
 .radio-form-panel{margin-top:12px}.radio-form-panel[hidden]{display:none}
 .radio-form-panel .row{align-items:flex-end}.radio-form-panel label{margin:0}
 #updateDialog,#helpDialog,#meshCoreContactDialog,#operatorAdvertDialog{box-sizing:border-box;color:var(--text,#edf6fc);background:#15202b;border:1px solid var(--line);border-radius:12px}
-#updateDialog,#meshCoreContactDialog,#operatorAdvertDialog{width:min(480px,calc(100% - 32px));padding:22px}
-#updateDialog::backdrop,#helpDialog::backdrop,#meshCoreContactDialog::backdrop,#operatorAdvertDialog::backdrop{background:rgba(5,10,15,.7)}
-#updateDialog h2,#meshCoreContactDialog h2,#operatorAdvertDialog h2{margin:0 0 12px}
+#updateDialog,#meshCoreContactDialog,#roomJoinDialog,#operatorAdvertDialog{width:min(480px,calc(100% - 32px));padding:22px}
+#updateDialog::backdrop,#helpDialog::backdrop,#meshCoreContactDialog::backdrop,#roomJoinDialog::backdrop,#operatorAdvertDialog::backdrop{background:rgba(5,10,15,.7)}
+#updateDialog h2,#meshCoreContactDialog h2,#roomJoinDialog h2,#operatorAdvertDialog h2{margin:0 0 12px}
+#roomJoinDialog:modal{overscroll-behavior:contain}
+#roomJoinDialog::backdrop{overflow:hidden;overscroll-behavior:contain}
+.room-management-dialog{width:min(570px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:20px;overscroll-behavior:contain;background:var(--surface);color:var(--text,#edf6fc);border:1px solid var(--line);border-radius:10px}
+.room-management-dialog::backdrop{background:rgba(5,10,15,.7);overflow:hidden;overscroll-behavior:contain}
+.room-management-dialog h2{margin:0 0 9px}.room-management-dialog h3{font-size:.95rem;margin:10px 0 5px}
+.room-management-dialog p{margin:8px 0}.room-management-dialog label{margin:8px 0}
+.room-management-dialog .row{gap:8px}.room-management-dialog [hidden]{display:none}
+.room-management-dialog form+form:not([hidden]),.room-management-dialog .room-dialog-section:not([hidden]){border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.room-management-dialog .room-dialog-footer{justify-content:flex-end;margin-top:12px}
+.room-management-dialog .room-read-only{display:flex;align-items:center;gap:8px}
+.room-management-dialog .response-fields{margin-top:8px}
+.room-management-dialog a{color:var(--accent)}
 #updateDialog a{color:var(--accent)}
-#updateDialog .row,#meshCoreContactDialog .row,#operatorAdvertDialog .row{justify-content:flex-end;margin-top:18px}
+#updateDialog .row,#meshCoreContactDialog .row,#roomJoinDialog .row,#operatorAdvertDialog .row{justify-content:flex-end;margin-top:18px}
 #updateDialog [hidden],#meshCoreContactDialog [hidden]{display:none}
 #meshCoreContactNotice:empty{display:none}
 #helpDialog{width:min(650px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:0;overflow:hidden}
@@ -147,6 +159,23 @@ html:not([data-platform=windows]) [data-os=windows],html:not([data-platform=maco
 .map-popup button{padding:6px 12px}
 .node-map-details{margin-top:14px}
 .node-map-details .row{justify-content:space-between}
+.node-trace-controls{margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:var(--surface-inset)}
+.node-trace-controls summary{font-weight:650}
+.node-trace-controls form{gap:7px 9px;margin-top:7px}
+.node-trace-controls label{flex:1 1 12rem;min-width:0;white-space:nowrap}
+.node-trace-controls :is(select,button){padding:5px 8px;font-size:.82rem}
+.node-trace-controls select{width:100%;min-width:0}
+.node-trace-results{margin-top:8px}
+.node-trace-results h3{margin:6px 0;font-size:1rem;overflow-wrap:anywhere}
+.node-trace-results h4{margin:0 0 4px;font-size:.85rem}
+.node-trace-routes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:8px}
+.node-trace-routes>div{min-width:0;padding:8px;border:1px solid var(--line);border-radius:5px;background:var(--surface-inset)}
+.node-trace-routes ol{margin:0;padding:0;list-style:none}
+.node-trace-routes li{display:grid;grid-template-columns:2ch minmax(0,1fr);gap:5px;padding:4px 0;border-top:1px solid var(--line);font-size:.82rem;overflow-wrap:anywhere}
+.node-trace-routes li span:first-child{color:var(--accent);font-family:var(--mono)}
+.node-trace-routes li small{display:block;color:var(--muted);font:.72rem/1.35 var(--mono)}
+.node-trace-marker{display:grid;place-items:center;border-radius:50%;border:2px solid #101620;background:#fde188;color:#131b24;font:700 12px/1 var(--mono)}
+.node-trace-marker.trace-inbound{background:#82b7ff}
 .node-map-details h3{margin:0;font-size:1rem;overflow-wrap:anywhere}
 .message-search{grid-column:1/-1;min-width:0;margin:0;padding:12px 16px}
 .message-search summary{color:#edf6fc;font-weight:600}
@@ -490,6 +519,10 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 #chatScope{display:contents}
 #chatScope .channel-scope{margin-bottom:0}
 #directThreads{grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr))}
+#chatRoomControls,.operator-room-controls{display:contents}
+.room-controls{gap:6px 10px;font-size:.875rem}
+.room-controls button{padding:4px 8px}
+.room-controls[hidden]{display:none}
 #messenger>.message-search{background:#101d2a;border-inline-start:2px solid #41647e;border-radius:7px}
 #messenger>.message-sidebar{
   padding:10px;gap:7px;
@@ -567,6 +600,15 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 .bubble.out{background:#1b4038;border-color:#30745f}
 #operator{gap:10px}
 #operator>.message-search{padding-block:8px;background:#101d2a;border-inline-start:2px solid #41647e}
+#operatorPanels>[hidden]{display:none}
+.operator-layout-tools{justify-content:space-between}
+.operator-layout-count{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+#operatorRadioChoices{min-width:0;max-height:42vh;overflow:auto;padding:6px 10px;margin:10px 0;border:1px solid var(--line);border-radius:7px}
+#operatorRadioChoices legend{padding:0 4px}
+.operator-radio-choice{display:flex;align-items:center;min-height:44px;gap:8px;padding:4px;overflow-wrap:anywhere}
+.operator-radio-choice input{flex:none;accent-color:var(--accent)}
+.operator-radio-choice:has(input:disabled){color:var(--muted)}
+#operatorRadioDialog form>.row{justify-content:flex-end;margin-top:12px}
 #operatorPanels{grid-template-columns:repeat(auto-fit,minmax(min(19rem,100%),1fr));gap:10px}
 .operator-panel{
   container:message-console / inline-size;
@@ -699,6 +741,25 @@ main{padding-block:18px}
 .workspace-heading button,.workspace-actions button{font-size:.82rem;min-height:32px}
 .workspace-radio{margin:4px 0 0;font: .78rem/1.35 var(--mono)}
 .workspace-actions{gap:6px 9px}
+.diagnostics-panel{display:grid;gap:9px;min-width:0;padding:10px 12px}
+.diagnostics-panel h3,.diagnostics-panel h4,.diagnostics-panel p,.diagnostics-panel figure{margin:0}
+.diagnostics-header,.diagnostics-figure figcaption,.diagnostics-log-heading{justify-content:space-between;gap:5px 10px}
+.diagnostics-header h3{font-size:1.02rem}
+.diagnostics-plots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:8px;align-items:stretch}
+.diagnostics-trends{display:grid;min-width:0;gap:7px}
+.diagnostics-figure,.diagnostics-waterfall{display:grid;min-width:0;gap:4px}
+.diagnostics-figure h4,.diagnostics-log-heading h4{font-size:.83rem}
+.diagnostics-figure figcaption span,.diagnostics-log-heading span,.diagnostics-panel .diagnostics-notice{font:.75rem/1.4 var(--mono)}
+.diagnostics-trends .operations-chart{height:88px}
+.diagnostics-waterfall .operations-chart{height:100%;min-height:184px}
+.diagnostics-packet-log{max-height:17rem;overflow:auto;scrollbar-gutter:stable;border:1px solid var(--line);border-radius:5px;background:var(--surface-inset)}
+.diagnostics-packet-log:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.diagnostics-packet-log table{width:100%;border-spacing:0;font:.77rem/1.45 var(--mono);font-variant-numeric:tabular-nums}
+.diagnostics-packet-log th,.diagnostics-packet-log td{padding:4px 8px;text-align:start;border-block-end:1px solid var(--line);white-space:nowrap}
+.diagnostics-packet-log thead th{position:sticky;inset-block-start:0;z-index:1;background:#142638;color:var(--muted)}
+.diagnostics-packet-log tbody tr:last-child td{border-bottom:0}
+.diagnostics-packet-log tbody tr:nth-child(even){background:#101e2b}
+.diagnostics-packet-log tbody tr:hover{background:#172a3b}
 .contact-console{padding:10px 12px;background:#101e2b;border-color:#2b465c;border-block-start:2px solid var(--accent);border-radius:8px}
 .contact-toolbar{justify-content:space-between;gap:8px 14px}
 .contact-toolbar h2,.contact-toolbar p{overflow-wrap:anywhere}
@@ -852,6 +913,38 @@ main{padding-block:18px}
   .telemetry-tile{padding:11px}
   .tabs button{padding-inline:8px}
 }
+.tracking-workspace{display:grid;gap:14px}
+#trackingWorkspace[hidden],#trackingWorkspace [hidden]{display:none}
+.tracking-header,.tracking-map-header,.tracking-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tracking-header h2,.tracking-map-header h3{margin:0;margin-right:auto}
+.tracking-layout{display:grid;grid-template-columns:minmax(240px,290px) minmax(0,1fr);gap:14px;align-items:start}
+.tracking-sidebar,.tracking-map-card{padding:14px;min-width:0}
+.tracking-sidebar h3{margin:0 0 12px}
+.tracking-watchlist{display:grid;gap:6px;max-height:60vh;overflow:auto;padding:4px;margin:0;list-style:none}
+.tracking-watchlist button{display:grid;gap:4px;width:100%;text-align:left;padding:9px;min-height:44px;overflow-wrap:anywhere}
+.tracking-watchlist button[aria-pressed="true"]{border-color:var(--accent);background:#19333e}
+.tracking-watchlist small{color:var(--muted)}
+.tracking-watchlist .tracking-state{justify-self:start;padding:2px 6px}
+.tracking-map-header label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
+.tracking-map-header select{width:auto}
+#trackingMap{height:clamp(295px,52vh,560px);margin-top:12px;border:1px solid var(--line);border-radius:8px;background:#0e1924}
+#trackingMap .leaflet-tile-pane{filter:brightness(.86) saturate(.85)}
+.tracking-pin{display:grid;place-items:center}
+.map-node.tracking-pin::before{content:none}
+.tracking-pin::after{content:"";display:block;width:14px;height:14px;border:2px solid #0b141c;border-radius:50%;background:#bdd0dc;box-shadow:0 0 0 1px #e8f2f8}
+.tracking-pin.good::after{background:#72ebbe}
+.tracking-pin.warning::after{background:#ffc969}
+.tracking-pin.selected::after{width:20px;height:20px;border-width:3px}
+.tracking-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin:12px 0}
+.tracking-details>div{min-width:0;overflow-wrap:anywhere;padding:8px 10px;border:1px solid var(--line);border-radius:6px}
+.tracking-details dt{font-size:.78rem;color:var(--muted)}
+.tracking-details dd{margin:4px 0 0}
+#trackingDialog{width:min(460px,calc(100vw - 36px));max-height:calc(100vh - 36px);overflow:auto}
+#trackingDialog .tracking-actions{justify-content:flex-end;margin-top:16px}
+.tracking-dialog-fields{display:grid;gap:6px}
+.tracking-candidate-row{display:flex;align-items:end;gap:8px}
+.tracking-candidate-row>div{flex:1;min-width:0}
+@media(max-width:800px){.tracking-layout{grid-template-columns:1fr}.tracking-watchlist{grid-template-columns:repeat(auto-fit,minmax(175px,1fr));max-height:240px}}
 </style>
 <main>
 <header class="brandbar">
@@ -887,7 +980,7 @@ main{padding-block:18px}
         <li data-os="windows">For <strong>Bluetooth</strong>, pair the radio in Windows first. For <strong>USB serial</strong>, plug in a USB data cable and check Device Manager for its COM port, such as COM4.</li>
         <li data-os="macos">For <strong>Bluetooth</strong>, allow Bluetooth access for Terminal when macOS asks. macOS shows Bluetooth radios as a device ID instead of a MAC address, so use <strong>Find radios</strong>. For <strong>USB serial</strong>, plug in a USB data cable. The radio appears as <code>/dev/cu.usbmodem…</code> or <code>/dev/cu.usbserial…</code>.</li>
         <li data-os="linux">For <strong>Bluetooth</strong>, pair the radio with <code>bluetoothctl</code> or your desktop’s Bluetooth settings first. For <strong>USB serial</strong>, plug in a USB data cable and make sure your account is in the group that owns the port, usually <code>dialout</code>. The radio appears as <code>/dev/ttyACM0</code>, <code>/dev/ttyUSB0</code>, or under <code>/dev/serial/by-id/</code>. With Docker, use <code>/dev/ttyACM0</code>.</li>
-        <li>Choose <strong>Add radio</strong>, then <strong>Find radios</strong> and pick your radio under <strong>Detected devices</strong>. You can also enter its Bluetooth address or serial port manually.</li>
+        <li>Choose <strong>Add radio</strong>, set <strong>Connection</strong> to <strong>USB serial</strong> or <strong>Bluetooth</strong>, then click <strong>Find radios</strong> and pick your radio under <strong>Detected devices</strong>. You can also enter its Bluetooth address or serial port manually.</li>
         <li>Check that <strong>Firmware</strong> matches your radio, either MeshCore or Meshtastic. Confirm the <strong>Connection</strong> type and click <strong>Save radio</strong>. If needed, click <strong>Connect and refresh</strong> and look for the <strong>Connected</strong> status.</li>
       </ol>
       <button id="helpAddRadio" type="button">Open Add radio</button>
@@ -933,6 +1026,100 @@ main{padding-block:18px}
   <div class="row">
     <button id="closeMeshCoreContact" type="button">Close</button>
     <button id="saveMeshCoreContact" class="primary" type="submit" form="meshCoreContactForm">Save to radio</button>
+  </div>
+</dialog>
+<dialog id="roomJoinDialog" aria-labelledby="roomJoinTitle" aria-describedby="roomJoinTarget">
+  <form method="post" id="roomJoinForm">
+    <h2 id="roomJoinTitle">Join room</h2>
+    <p id="roomJoinTarget" class="muted"></p>
+    <label for="roomJoinPassword">Room password (optional)</label>
+    <input id="roomJoinPassword" type="password" autocomplete="off" autofocus>
+    <p id="roomJoinNotice" class="muted" role="status"></p>
+    <div class="row">
+      <button id="closeRoomJoin" type="button">Cancel</button>
+      <button class="primary" type="submit" id="submitRoomJoin">Join</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="roomHostDialog" class="room-management-dialog" aria-labelledby="roomHostTitle">
+  <h2 id="roomHostTitle">Create room</h2>
+  <p id="roomHostIntro" class="muted">Connect a radio running MeshCore Room Server firmware over USB. Install the firmware on a spare radio with the <a href="https://flasher.meshcore.io/" target="_blank" rel="noopener noreferrer">MeshCore Flasher</a> if needed.</p>
+  <p id="roomHostTarget" class="muted" hidden></p>
+  <form method="post" id="roomHostPortForm">
+    <label for="roomHostPort">USB serial port</label>
+    <input id="roomHostPort" list="roomHostPorts" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus>
+    <datalist id="roomHostPorts"></datalist>
+    <div class="row">
+      <button type="button" id="refreshRoomPorts">Find USB ports</button>
+      <button type="submit" id="readRoomHost">Read room server</button>
+    </div>
+  </form>
+  <form method="post" id="roomHostSettings" hidden>
+    <div id="roomHostInfo"></div>
+    <label for="roomHostName">Room name</label>
+    <input id="roomHostName" autocomplete="off" required>
+    <label for="roomHostAdminPassword">New admin password</label>
+    <input id="roomHostAdminPassword" type="password" autocomplete="new-password" aria-describedby="roomHostPasswordHint">
+    <label for="roomHostGuestPassword">New guest password</label>
+    <input id="roomHostGuestPassword" type="password" autocomplete="new-password" aria-describedby="roomHostPasswordHint">
+    <p id="roomHostPasswordHint" class="muted">Leave a password blank to keep it. Set a new admin password when creating a room on a freshly flashed radio.</p>
+    <label id="roomHostReadOnlyField" class="room-read-only"><input id="roomHostReadOnly" type="checkbox"> Allow visitors without the guest password to read</label>
+    <details id="roomHostRadioSettings" hidden>
+      <summary>LoRa settings</summary>
+      <p class="muted">Match the frequency and modulation of your local MeshCore network. Restart the radio to apply these changes.</p>
+      <label for="roomHostFrequency">Frequency (MHz)</label>
+      <input id="roomHostFrequency" type="number" min="150" max="2500" step="any">
+      <label for="roomHostBandwidth">Bandwidth (kHz)</label>
+      <input id="roomHostBandwidth" type="number" min="7" max="500" step="any">
+      <label for="roomHostSpread">Spreading factor</label>
+      <input id="roomHostSpread" type="number" min="5" max="12" step="1">
+      <label for="roomHostCoding">Coding rate</label>
+      <input id="roomHostCoding" type="number" min="5" max="8" step="1">
+    </details>
+    <div class="row">
+      <button type="submit" class="primary" id="saveRoomHost">Save room settings</button>
+      <button type="button" id="syncRoomHostClock">Sync clock</button>
+      <button type="button" id="announceRoomHost">Announce room</button>
+    </div>
+  </form>
+  <p id="roomHostNotice" class="muted" role="status"></p>
+  <div class="row room-dialog-footer"><button id="closeRoomHost" type="button">Close</button></div>
+</dialog>
+<dialog id="roomAdminDialog" class="room-management-dialog" aria-labelledby="roomAdminTitle" aria-describedby="roomAdminTarget">
+  <h2 id="roomAdminTitle">Manage room</h2>
+  <p id="roomAdminTarget" class="muted"></p>
+  <form method="post" id="roomAdminForm">
+    <label for="roomAdminPassword">Room admin password</label>
+    <input id="roomAdminPassword" type="password" autocomplete="current-password" required autofocus>
+    <div class="row"><button type="submit" class="primary" id="loginRoomAdmin">Sign in as admin</button></div>
+  </form>
+  <div class="room-dialog-section" id="roomAdminTools" hidden>
+    <div class="row">
+      <button type="button" class="primary" id="readRoomAdminSettings">Read room settings</button>
+      <button type="button" id="readRoomAdminStatus">Read status and telemetry</button>
+    </div>
+    <form method="post" id="roomAdminSettings" class="room-dialog-section" hidden>
+      <h3>Settings over the mesh</h3>
+      <div id="roomAdminNameField" hidden>
+        <label for="roomAdminName">Room name</label>
+        <input id="roomAdminName" autocomplete="off">
+      </div>
+      <div id="roomAdminReadOnlyField" hidden>
+        <label for="roomAdminReadOnly" class="room-read-only"><input id="roomAdminReadOnly" type="checkbox"> Allow visitors without the guest password to read</label>
+      </div>
+      <div class="row"><button type="submit" class="primary" id="saveRoomAdminSettings">Save over the mesh</button></div>
+    </form>
+    <div id="roomAdminRadioReadings" hidden>
+      <h3>Current LoRa settings</h3>
+      <div id="roomAdminRadioValues"></div>
+    </div>
+    <p class="muted">Use USB to change passwords or LoRa settings.</p>
+    <div id="roomAdminReadings"></div>
+  </div>
+  <p id="roomAdminNotice" class="muted" role="status"></p>
+  <div class="row room-dialog-footer">
+    <button type="button" id="roomSettingsOnUsb">Edit settings by USB</button>
+    <button type="button" id="closeRoomAdmin">Close</button>
   </div>
 </dialog>
 <dialog id="operatorAdvertDialog" aria-labelledby="operatorAdvertTitle" aria-describedby="operatorAdvertRadio">
@@ -1016,7 +1203,9 @@ main{padding-block:18px}
 <button id="discoverRadios" type="button">Find radios</button>
 <label>Detected devices<select id="foundRadios"><option value="">Scan for devices</option></select></label>
 <button type="submit">Save radio</button>
+<button id="setupRoomServer" type="button">Set up room server</button>
 </form>
+<div id="discoveryNotice" role="status"></div>
 </section>
 <div class="workspace-nav">
   <nav class="tabs" aria-label="Dashboard sections" id="tabs"></nav>
@@ -1176,6 +1365,17 @@ main{padding-block:18px}
       <button type="button" id="refreshNodeMap">Refresh map</button>
       <label><input type="checkbox" id="streetMap" checked> Street map</label>
     </div>
+    <details id="nodeTraceControls" class="node-trace-controls">
+      <summary id="nodeTraceHeading">Trace Path</summary>
+      <p id="nodeTraceHelp" class="muted"></p>
+      <form id="nodeTraceForm" class="row" aria-labelledby="nodeTraceHeading">
+        <label>Destination<select id="nodeTraceTarget" required><option value="">Choose a node</option></select></label>
+        <button id="runNodeTrace" type="submit" class="primary" disabled>Trace Path</button>
+        <label id="nodeTraceDirectionLabel" hidden>Show on map<select id="nodeTraceDirection"><option value="outbound">Outbound</option><option value="inbound">Return</option></select></label>
+        <button type="button" id="clearNodeTrace" hidden>Clear trace</button>
+      </form>
+      <p id="nodeTraceStatus" class="muted" role="status"></p>
+    </details>
     <ul class="map-legend" aria-label="Map key">
       <li><span class="map-node you" aria-hidden="true"></span>This radio</li>
       <li><span class="map-node client" aria-hidden="true"></span>Companion or client</li>
@@ -1189,12 +1389,84 @@ main{padding-block:18px}
     <p id="nodeMapStatus" class="muted" role="status"></p>
     <div class="node-map-frame"><div id="nodeMap" role="region" aria-label="Map of known nodes"></div></div>
     <p id="nodeMapNote" class="muted"></p>
+    <section id="nodeTraceResults" class="node-trace-results" aria-labelledby="nodeTraceResultsHeading" hidden>
+      <h3 id="nodeTraceResultsHeading"></h3>
+      <p class="muted">Numbers match the markers on the selected path. Positions come from the saved node map. SNR shows how clearly each hop heard the previous one.</p>
+      <div class="node-trace-routes">
+        <div id="nodeTraceOutboundPanel"><h4>Outbound</h4><ol id="nodeTraceOutbound" role="list"></ol></div>
+        <div id="nodeTraceInboundPanel"><h4>Return</h4><ol id="nodeTraceInbound" role="list"></ol></div>
+      </div>
+    </section>
     <section id="nodeMapDetails" class="node-map-details" aria-labelledby="nodeMapDetailsHeading" hidden>
       <div class="row"><h3 id="nodeMapDetailsHeading" tabindex="-1">Details</h3><button type="button" id="closeNodeMapDetails">Hide details</button></div>
       <div id="nodeMapDetailsBody"></div>
     </section>
   </div>
 </section>
+<section id="trackingWorkspace" class="tracking-workspace" aria-labelledby="trackingHeading" hidden>
+  <div class="tracking-header">
+    <h2 id="trackingHeading">Tracking</h2>
+    <span class="muted" id="trackingReceivers"></span>
+    <button id="trackingAdd" class="primary" type="button" aria-haspopup="dialog">Add tracker</button>
+  </div>
+  <p id="trackingStatus" class="muted" role="status" hidden></p>
+  <div class="tracking-layout">
+    <aside class="card tracking-sidebar" aria-labelledby="trackingListHeading">
+      <h3 id="trackingListHeading">Tracked devices</h3>
+      <p id="trackingEmpty" class="muted">Add a tracker from your radio’s known nodes.</p>
+      <ul id="trackingList" class="tracking-watchlist"></ul>
+    </aside>
+    <section class="card tracking-map-card" aria-labelledby="trackingMapHeading">
+      <div class="tracking-map-header">
+        <h3 id="trackingMapHeading">Tracker map</h3>
+        <label for="trackingRange">Trail</label>
+        <select id="trackingRange">
+          <option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option>
+        </select>
+        <button id="trackingFit" type="button" disabled>Fit trackers</button>
+        <label for="trackingFollow"><input type="checkbox" id="trackingFollow">Follow selected</label>
+        <label for="trackingStreet"><input type="checkbox" id="trackingStreet">Street map</label>
+      </div>
+      <div id="trackingMap" role="region" aria-label="Map of tracked devices"></div>
+      <p id="trackingMapNote" class="muted"></p>
+      <dl id="trackingDetails" class="tracking-details" hidden></dl>
+      <div id="trackingActions" class="tracking-actions" hidden>
+        <button id="trackingEdit" type="button" aria-haspopup="dialog">Tracker settings</button>
+        <button id="trackingClear" type="button">Clear history</button>
+        <button id="trackingRemove" type="button">Stop tracking</button>
+      </div>
+    </section>
+  </div>
+</section>
+<dialog id="trackingDialog" class="room-management-dialog" aria-labelledby="trackingDialogTitle">
+  <form id="trackingForm">
+    <h2 id="trackingDialogTitle">Add tracker</h2>
+    <div id="trackingDiscovery" class="tracking-dialog-fields">
+      <div class="tracking-candidate-row">
+        <div><label for="trackingRadio">Receiver</label><select id="trackingRadio"></select></div>
+        <button id="trackingDiscover" type="button">Read known nodes</button>
+      </div>
+      <label for="trackingSearch">Find a node</label>
+      <input type="search" id="trackingSearch" placeholder="Name or node ID">
+      <label for="trackingCandidate">Known nodes</label>
+      <select id="trackingCandidate"><option value="">Read known nodes first</option></select>
+    </div>
+    <p id="trackingDialogNode" class="muted" hidden></p>
+    <div class="tracking-dialog-fields">
+      <label for="trackingLabel">Tracker name</label>
+      <input id="trackingLabel" maxlength="80" required>
+      <label for="trackingStale">Mark overdue after (minutes)</label>
+      <input id="trackingStale" type="number" min="1" max="10080" step="1" value="15" required>
+      <label for="trackingRetention">Keep trail for (days)</label>
+      <input id="trackingRetention" type="number" min="1" max="30" step="1" value="7" required>
+    </div>
+    <p id="trackingDialogStatus" class="muted" role="status" hidden></p>
+    <div class="tracking-actions">
+      <button id="trackingCancel" type="button">Cancel</button>
+      <button id="trackingSave" type="submit" class="primary">Add tracker</button>
+    </div>
+  </form>
+</dialog>
 <section id="settingsWorkspace" class="radio-workspace" aria-labelledby="settingsWorkspaceHeading" hidden>
   <div class="operations-heading row workspace-heading">
     <h2 id="settingsWorkspaceHeading">Settings</h2>
@@ -1308,6 +1580,39 @@ main{padding-block:18px}
     <div class="row workspace-actions"><span id="readingsPageStatus" class="status" data-tone="neutral"></span><button id="refreshReadingsPage" type="button">Refresh readings</button></div>
   </div>
   <section id="readingsTelemetry" class="telemetry-grid" aria-label="Current readings"></section>
+  <section class="card diagnostics-panel" aria-labelledby="diagnosticsHeading">
+    <div class="row diagnostics-header">
+      <h3 id="diagnosticsHeading">Radio diagnostics</h3>
+      <span id="diagnosticsStatus" class="status" data-tone="neutral" role="status"></span>
+    </div>
+    <p id="diagnosticsNotice" class="diagnostics-notice muted" role="status" hidden></p>
+    <div class="diagnostics-plots">
+      <div class="diagnostics-trends">
+        <figure class="diagnostics-figure">
+          <figcaption class="row"><h4>Noise floor</h4><span id="diagnosticsNoiseValue" class="muted"></span></figcaption>
+          <div id="diagnosticsNoiseChart" class="operations-chart"></div>
+        </figure>
+        <figure class="diagnostics-figure">
+          <figcaption class="row"><h4>Airtime</h4><span id="diagnosticsAirtimeValue" class="muted"></span></figcaption>
+          <div id="diagnosticsAirtimeChart" class="operations-chart"></div>
+        </figure>
+      </div>
+      <figure class="diagnostics-figure diagnostics-waterfall">
+        <figcaption class="row"><h4>Signal waterfall</h4><span class="muted">Tuned channel · last 5 min</span></figcaption>
+        <div id="diagnosticsWaterfall" class="operations-chart"></div>
+      </figure>
+    </div>
+    <div class="row diagnostics-log-heading">
+      <h4 id="diagnosticsPacketHeading">Packet receive log</h4>
+      <span id="diagnosticsPacketCount" class="muted"></span>
+    </div>
+    <div id="diagnosticsPacketLog" class="diagnostics-packet-log" tabindex="0" role="region" aria-labelledby="diagnosticsPacketHeading">
+      <table aria-labelledby="diagnosticsPacketHeading">
+        <thead><tr><th scope="col">Received</th><th scope="col">Type</th><th scope="col">RSSI</th><th scope="col">SNR</th><th scope="col" title="Reported packet or payload length">Bytes</th><th scope="col">Source → destination</th><th scope="col">Route</th></tr></thead>
+        <tbody id="diagnosticsPackets"></tbody>
+      </table>
+    </div>
+  </section>
   <div id="readingsSignalMount"></div>
   <div id="readingsValues" class="readings-grid" aria-label="Detailed radio readings"></div>
   <details id="readingsCommandTools" class="card workspace-disclosure"><summary>Read a specific value</summary></details>
@@ -1417,6 +1722,12 @@ main{padding-block:18px}
       <summary>Removed channels</summary>
       <div id="removedChannelThreads" class="threads"></div>
     </details>
+    <details id="roomConversations" class="message-disclosure" hidden>
+      <summary>Rooms <small id="roomThreadCount"></small></summary>
+      <div class="row"><button id="findRoomServers" type="button">Find rooms</button><button id="createRoom" type="button">Create room</button></div>
+      <div id="roomThreads" class="threads"></div>
+      <p id="emptyRoomThreads" class="muted">Find room servers saved in this radio’s contacts.</p>
+    </details>
   </aside>
   <div class="card chat">
     <div class="row chat-heading">
@@ -1424,6 +1735,7 @@ main{padding-block:18px}
       <div class="row chat-tools"><button id="syncInbox" type="button">Import inbox</button><label><input id="listen" type="checkbox"> Receive while open</label></div>
     </div>
     <div id="chatScope"></div>
+    <div id="chatRoomControls"></div>
     <div class="traffic-toolbar">
       <div>
         <span id="chatReceiveStatus" class="status" data-tone="neutral"></span>
@@ -1443,9 +1755,38 @@ main{padding-block:18px}
   </div>
 </section>
 <section id="operator" aria-label="Operator Mode" hidden>
+  <div class="row operator-layout-tools">
+    <div class="operator-layout-count">
+      <button id="operatorChooseRadios" type="button" aria-haspopup="dialog">Choose radios</button>
+      <span id="operatorPanelSummary" class="muted"></span>
+    </div>
+    <span id="operatorHiddenRadios" class="muted" hidden></span>
+  </div>
   <details id="operatorMessageSearch" class="card message-search"><summary>Search messages across radios</summary></details>
   <div id="operatorPanels"></div>
 </section>
+<dialog id="operatorRadioDialog" class="room-management-dialog" aria-labelledby="operatorRadioTitle">
+  <form id="operatorRadioForm">
+    <h2 id="operatorRadioTitle">Choose Operator Mode radios</h2>
+    <p class="muted">Show up to six radio panels. Hidden radios stay connected.</p>
+    <fieldset id="operatorRadioChoices"><legend>Visible radios</legend></fieldset>
+    <p id="operatorRadioCount" class="muted" role="status"></p>
+    <label class="operator-radio-choice" for="operatorRadioReceiveAll">
+      <input type="checkbox" id="operatorRadioReceiveAll">Receive from all saved radios
+    </label>
+    <div class="row">
+      <button id="operatorRadioCancel" type="button">Cancel</button>
+      <button id="operatorRadioApply" type="submit" class="primary">Apply</button>
+    </div>
+  </form>
+</dialog>
+<template id="roomControls">
+  <div class="row room-controls" hidden>
+    <span class="status" role="status"></span>
+    <button class="join-room-button" type="button">Join room</button>
+    <button class="manage-room-button" type="button">Manage room</button>
+  </div>
+</template>
 <template id="channelScopeControls">
   <details class="channel-scope" hidden>
     <summary>Region scope · <span>Radio default</span></summary>
@@ -1515,6 +1856,7 @@ function randomId(){
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');
 }
 const operatorModePreference='radio.dashboard.operatorMode';
+const operatorVisibleRadiosPreference='radio.dashboard.operatorVisibleRadios';
 const overviewAllPreference='radio.dashboard.overviewAll';
 let overviewAll=localStorage.getItem(overviewAllPreference)==='true';
 let commands=[], selected=localStorage.getItem(operatorModePreference)==='true'?'Operator Mode':'Overview',
@@ -1531,7 +1873,8 @@ function radioName(id=activeRadio){
   return readInbox(id).ownNames?.[0]||profiles.find(profile=>profile.id===id)?.label||'Radio';
 }
 function radioOptionText(id){
-  return radioName(id)+' · '+(id.startsWith('meshcore:')?'MeshCore':'Meshtastic');
+  const protocol=id.startsWith('meshcore:')?'MeshCore':'Meshtastic';
+  return radioName(id)+' · '+(id.split(':')[1]==='usb'?'USB':'Bluetooth')+' · '+protocol;
 }
 const manuallyDisconnectedRadios=new Set(),disconnectingRadios=new Set();
 const reconnectingRadios=new Set();
@@ -1546,18 +1889,20 @@ const receiveFromAll=()=>profiles.length>1&&$('receiveFromBoth').checked;
 const receivingRadios=new Set(),inboxChecks=new Map(),unreadByRadio=new Map();
 const inboxPollErrors=new Map();
 const sharedInboxes=new Map();
+const roomSessions=new Map();
 let sharedReady=false,sharedRevision=-1,reportedRevision=-1,sharedSyncing=false;
 let preferenceWrites=Promise.resolve();
 function saveSharedPreference(key,value){
   const previous=localStorage.getItem(key);
   localStorage.setItem(key,value);
-  if(!sharedReady||previous===value)return;
+  if(!sharedReady||previous===value)return preferenceWrites;
   preferenceWrites=preferenceWrites.then(()=>api('/api/dashboard-state',{
     op:'preferences',preferences:{[key]:value}
   })).catch(error=>{
     $('notice').className='error';
     $('notice').textContent='Could not save the shared dashboard preference: '+error.message;
   });
+  return preferenceWrites;
 }
 
 let signInAttempt=null;
@@ -2190,8 +2535,12 @@ function renderReadingsPage(){
   }
   operationsReadouts();
   if(operationsTelemetry.radio!==radio)renderOperationsCharts();
+  if(diagnosticsView.radio!==radio){
+    diagnosticsView={radio,packets:[],samples:[]};
+    renderRadioDiagnostics();
+  }
 }
-$('refreshReadingsPage').onclick=()=>perform('overview');
+$('refreshReadingsPage').onclick=async()=>{await perform('overview');refreshRadioDiagnostics();};
 function renderRadioReadings(telemetry,readings,data,charge,meshcore){
   readings.replaceChildren();
   renderTelemetry(telemetry,data,charge,meshcore);
@@ -2308,7 +2657,7 @@ function moveCommandTools(group){
   const dock=docks[group]?$(docks[group]):null;
   if(dock&&tools.parentElement!==dock)dock.append(tools);
   else if(!dock&&tools.previousElementSibling!==anchor)anchor.after(tools);
-  tools.hidden=['Overview','Messages','Channels','Nearby nodes','Operator Mode'].includes(group);
+  tools.hidden=['Overview','Messages','Channels','Nearby nodes','Tracking','Operator Mode'].includes(group);
   tools.style.display=tools.hidden?'none':'grid';
 }
 function tab(group){
@@ -2327,6 +2676,7 @@ function tab(group){
   $('radioActionsWorkspace').hidden=group!=='Radio actions';
   $('messenger').style.display=group==='Messages'?'grid':'none';
   $('nearbyNodes').hidden=group!=='Nearby nodes';
+  $('trackingWorkspace').hidden=group!=='Tracking';
   $('channelManager').hidden=group!=='Channels';
   $('currentRadioSettings').hidden=!settings;
   $('settingsEditTarget').hidden=!settings;
@@ -2343,6 +2693,7 @@ function tab(group){
   if(group==='Messages'){markMessagesRead();renderChat();return;}
   if(group==='Channels'){showChannelLibrary();return;}
   if(group==='Nearby nodes'){renderNearbyNodes();return;}
+  if(group==='Tracking'){openTrackingPage();return;}
   if(group==='Contacts'){
     const firstVisit=!contactDirectories.has(activeRadio);
     renderContactDirectory();
@@ -2369,6 +2720,7 @@ function tab(group){
   if(readings){
     renderReadingsPage();
     refreshOperationsTelemetry();
+    refreshRadioDiagnostics();
   }
   if(settings){
     readMeshtasticQuickSettings();
@@ -2445,6 +2797,16 @@ function populateNearbyDetails(cell,node,core,path,role){
     addSection('Other recorded fields',other);
   }
   cell.append(grid);
+  const trackButton=trackingNearbyButton(node,core);
+  if(trackButton)cell.append(trackButton);
+  const roomButton=nearbyRoomButton(node,core);
+  if(roomButton)cell.append(roomButton);
+  else if(core&&nodeMapKind(node,core)==='room'){
+    const hint=document.createElement('p');
+    hint.className='muted';
+    hint.textContent='Open this room after the radio saves it in Contacts from a room advert.';
+    cell.append(hint);
+  }
   if(!Object.keys(reported).length){
     const empty=document.createElement('p');
     empty.className='muted';
@@ -2625,6 +2987,7 @@ $('scanNodes').onclick=async()=>{
       (core?(b.snr??-Infinity)-(a.snr??-Infinity):(b.last_heard??0)-(a.last_heard??0))||
       a.id.localeCompare(b.id));
     scan.scannedAt=new Date();
+    if(core&&nodeMaps.has(id))nodeMaps.get(id).at=0;
     radioConnections.set(id,true);
   }catch(error){
     scan.error=error.message;
@@ -2642,8 +3005,13 @@ const streetAttribution='&copy; <a href="https://www.openstreetmap.org/copyright
 // The page sends no referrer. Street tiles send the dashboard's address, as OpenStreetMap's tile policy asks.
 const tileReferrer='strict-origin-when-cross-origin';
 const ringSteps=[0.5,1,2,5,10,20,50,100,200,500,1000];
-let nodeMap=null,nodeMapLayers=null,nodeMapShown='',nodeMapDetailsFor='';
+let nodeMap=null,nodeMapLayers=null,nodeTraceLayers=null,nodeMapShown='',nodeMapDetailsFor='';
 let streetTiles=null,streetState='',streetProblem='';
+const nodeTraces=new Map();
+function nodeTrace(id){
+  if(!nodeTraces.has(id))nodeTraces.set(id,{destination:'',running:false,error:'',routes:null,direction:'outbound',fit:false});
+  return nodeTraces.get(id);
+}
 function nodeMapKind(node,core){
   const role=String(node.role??'').toLowerCase();
   if(core)return {companion:'client',repeater:'repeater','room server':'room',sensor:'sensor'}[role]||'other';
@@ -2692,6 +3060,23 @@ function nodeMapPopup(node,core,own){
     showNodeMapDetails(node,core);
   };
   box.append(title,facts,details);
+  const trackButton=trackingNearbyButton(node,core);
+  if(trackButton)box.append(trackButton);
+  const roomButton=nearbyRoomButton(node,core);
+  if(roomButton)box.append(roomButton);
+  if(nodeMaps.get(activeRadio)?.data?.trace_targets?.some(target=>target.id===node.id)){
+    const trace=document.createElement('button');
+    trace.type='button';
+    trace.textContent='Trace to this node';
+    trace.onclick=()=>{
+      nodeMap.closePopup();
+      $('nodeTraceControls').open=true;
+      const entry=nodeTrace(activeRadio);
+      if(!entry.running)selectNodeTraceTarget(node.id);
+      $('nodeTraceTarget').focus();
+    };
+    box.append(trace);
+  }
   return box;
 }
 function ownMapPopup(own){
@@ -2769,6 +3154,7 @@ function createNodeMap(){
   // Keyboard users go straight from a marker to its popup's Details button, instead of past every other marker.
   nodeMap.on('popupopen',event=>event.popup.getElement()?.querySelector('.map-popup button')?.focus({preventScroll:true}));
   nodeMapLayers=L.layerGroup().addTo(nodeMap);
+  nodeTraceLayers=L.layerGroup().addTo(nodeMap);
   new ResizeObserver(()=>nodeMap.invalidateSize()).observe($('nodeMap'));
   // Stay on the plain map after a failure until Refresh map or the connection comes back, so it doesn't flicker.
   addEventListener('online',()=>{
@@ -2807,9 +3193,11 @@ function drawNodeMap(){
     ' nodes this radio knows has reported a location.':'This radio doesn’t know any other nodes yet.';
   else status.textContent=data.nodes.length+' of '+data.total+' known '+(data.total===1?'node has':'nodes have')+
     ' a location · '+new Date(entry.at).toLocaleTimeString();
+  renderNodeTracePanel(id,data);
   if(nodeMapDetailsFor!==id)$('nodeMapDetails').hidden=true;
   if(!nodeMap)return;
   nodeMapLayers.clearLayers();
+  nodeTraceLayers.clearLayers();
   showNodeMapNote();
   if(!data)return;
   const own=Number.isFinite(data.self?.lat)&&Number.isFinite(data.self?.lon)?L.latLng(data.self.lat,data.self.lon):null;
@@ -2849,7 +3237,126 @@ function drawNodeMap(){
     if(points.length===1)nodeMap.setView(points[0],13);
     else if(points.length)nodeMap.fitBounds(L.latLngBounds(points),{padding:[28,28],maxZoom:15});
   }
+  drawNodeTrace(id,data,own,place);
 }
+function renderNodeTracePanel(id,data){
+  const entry=nodeTrace(id),target=$('nodeTraceTarget'),status=$('nodeTraceStatus');
+  const targets=(data?.trace_targets??[]).slice().sort((a,b)=>a.label.localeCompare(b.label)||a.id.localeCompare(b.id));
+  const options=[new Option('Choose a node',''),...targets.map(node=>new Option(node.label,node.id))];
+  if(options.length!==target.options.length||options.some((option,i)=>option.value!==target.options[i].value||option.text!==target.options[i].text)){
+    target.replaceChildren(...options);
+  }
+  target.value=targets.some(node=>node.id===entry.destination)?entry.destination:'';
+  target.disabled=entry.running||!targets.length;
+  const run=$('runNodeTrace');
+  run.disabled=target.disabled||!target.value||radioPaused(id);
+  run.textContent=entry.running?'Tracing…':'Trace Path';
+  $('nodeTraceHelp').textContent=meshcoreMode()?
+    'Trace a saved repeater with a known route. Use Scan for nodes in List to find nearby repeaters for a direct trace.':
+    'Send a traceroute to a saved node and show the paths it reports.';
+  status.className=entry.error?'error':'muted';
+  status.textContent=entry.error||(entry.running?'Waiting for the trace reply…':entry.routes?
+    (entry.routes.inbound.length?'Trace received.':'Trace received. The radio did not report the return path.'):
+    data&&!targets.length?'No eligible destinations in this radio’s saved nodes.':'');
+  $('nodeTraceResults').hidden=!entry.routes;
+  $('nodeTraceDirectionLabel').hidden=!entry.routes;
+  $('clearNodeTrace').hidden=!entry.routes&&!entry.error;
+  if(!entry.routes)return;
+  $('nodeTraceResultsHeading').textContent='Trace to '+entry.label;
+  const direction=$('nodeTraceDirection');
+  direction.options[0].disabled=!entry.routes.outbound.length;
+  direction.options[1].disabled=!entry.routes.inbound.length;
+  direction.value=entry.direction;
+  const places=new Map(data?.nodes.map(node=>[node.id,node])??[]);
+  places.set('self',data?.self);
+  for(const [key,suffix] of [['outbound','Outbound'],['inbound','Inbound']]){
+    const hops=entry.routes[key],list=$('nodeTrace'+suffix);
+    $('nodeTrace'+suffix+'Panel').hidden=!hops.length;
+    list.replaceChildren(...hops.map((hop,index)=>{
+      const row=document.createElement('li'),number=document.createElement('span'),info=document.createElement('div');
+      const name=document.createElement('strong'),reading=document.createElement('small'),location=places.get(hop.id);
+      number.textContent=index+1;
+      name.textContent=hop.label;
+      const facts=[];
+      if(Number.isFinite(hop.snr))facts.push(nearbySignal(hop.snr,'dB SNR'));
+      if(!Number.isFinite(location?.lat)||!Number.isFinite(location?.lon))facts.push('Location unavailable');
+      else if(location.accuracy_m)facts.push('Approximate location');
+      reading.textContent=facts.join(' · ');
+      info.append(name);
+      if(facts.length)info.append(reading);
+      row.append(number,info);
+      return row;
+    }));
+  }
+}
+function drawNodeTrace(id,data,own,place){
+  const entry=nodeTraces.get(id),hops=entry?.routes?.[entry.direction];
+  if(!hops?.length)return;
+  const points=new Map(data.nodes.map(node=>[node.id,place(node)]));
+  if(own)points.set('self',own);
+  const direction='trace-'+entry.direction,color=entry.direction==='inbound'?'#82b7ff':'#fde188';
+  let previous=null;
+  const located=[];
+  for(const [index,hop] of hops.entries()){
+    const point=points.get(hop.id);
+    // A missing position breaks the line. A line across a gap would suggest a direct link the trace did not report.
+    if(previous&&point)L.polyline([previous,point],{className:'node-trace-segment '+direction,color,weight:4,
+      opacity:.9,dashArray:entry.direction==='inbound'?'7 5':null,interactive:false}).addTo(nodeTraceLayers);
+    previous=point;
+    if(!point)continue;
+    located.push(point);
+    const number=document.createElement('span');
+    number.textContent=index+1;
+    L.marker(point,{interactive:false,keyboard:false,zIndexOffset:1200,
+      icon:L.divIcon({className:'node-trace-marker '+direction,html:number,iconSize:[23,23]})}).addTo(nodeTraceLayers);
+  }
+  if(entry.fit&&located.length>1)nodeMap.fitBounds(L.latLngBounds(located),{padding:[32,32],maxZoom:15});
+  entry.fit=false;
+}
+function selectNodeTraceTarget(destination){
+  const entry=nodeTrace(activeRadio);
+  if(entry.running||destination===entry.destination)return;
+  entry.destination=destination;
+  entry.routes=null;
+  entry.error='';
+  drawNodeMap();
+}
+$('nodeTraceTarget').onchange=event=>selectNodeTraceTarget(event.target.value);
+$('nodeTraceDirection').onchange=event=>{
+  const entry=nodeTrace(activeRadio);
+  entry.direction=event.target.value;
+  entry.fit=true;
+  drawNodeMap();
+};
+$('clearNodeTrace').onclick=()=>{
+  const entry=nodeTrace(activeRadio);
+  entry.routes=null;
+  entry.error='';
+  drawNodeMap();
+  $('nodeTraceTarget').focus();
+};
+$('nodeTraceForm').onsubmit=async event=>{
+  event.preventDefault();
+  const id=activeRadio,entry=nodeTrace(id),destination=$('nodeTraceTarget').value;
+  const label=$('nodeTraceTarget').selectedOptions[0]?.text;
+  if(!destination||!radioAvailable(id)||radioPaused(id)||entry.running||
+    !window.confirm('Send a trace packet from '+radioName(id)+' to '+label+'?'))return;
+  Object.assign(entry,{destination,label,running:true,error:'',routes:null});
+  drawNodeMap();
+  try{
+    const result=await api('/api/action',{action:'trace_path',args:{destination_id:destination},confirm:true},id);
+    if(result.event==='command_error')throw Error(radioCommandError(result.data));
+    const {outbound,inbound}=result.data??{};
+    if(result.event!=='trace_path'||!Array.isArray(outbound)||!Array.isArray(inbound)||!(outbound.length||inbound.length)){
+      throw Error('The radio didn’t return a trace path.');
+    }
+    Object.assign(entry,{routes:{outbound,inbound},direction:outbound.length?'outbound':'inbound',fit:true});
+  }catch(error){entry.error=error.message;}
+  finally{
+    entry.running=false;
+    if(id===activeRadio&&selected==='Nearby nodes'&&!$('nearbyMapPanel').hidden)drawNodeMap();
+  }
+};
 async function loadNodeMap(id){
   const entry={...nodeMaps.get(id),running:true,error:''};
   nodeMaps.set(id,entry);
@@ -3300,6 +3807,9 @@ function drawOperationsCharts(signal, traffic, samples, {meshtastic,minutes,now}
   }
 
   const accent='var(--accent, #65efd0)', reference='var(--ops-chart-reference, #77afff)';
+  const draw=(host,series,unit,positive,bars,emptyText)=>drawRadioChart(host,series,{
+    unit,positive,bars,emptyText,start,now,gapLimit
+  });
   if(meshtastic){
     draw(signal,[readLine('channel_utilization','Channel utilization',accent)],'%',true,false,'No channel utilization readings in this range.');
     draw(traffic,[readLine('air_util_tx','Transmit airtime',reference)],'%',true,false,'No transmit airtime readings in this range.');
@@ -3308,8 +3818,9 @@ function drawOperationsCharts(signal, traffic, samples, {meshtastic,minutes,now}
       'dBm',false,false,'No LoRa RSSI or noise-floor readings in this range.');
     draw(traffic,[{label:'Received packets',color:accent,points:rpm}],'pkts/min',true,true,'Waiting for two consecutive packet counts.');
   }
+}
 
-  function draw(host,series,unit,positive,bars,emptyText){
+function drawRadioChart(host,series,{unit,positive=false,bars=false,emptyText,start,now,gapLimit=90_000}){
     const width=Math.round(host.clientWidth), height=Math.round(host.clientHeight);
     if(width<80||height<55)return;
     const values=series.flatMap(line=>line.points.flatMap(point=>point.value===null?[]:[point.value]));
@@ -3346,6 +3857,7 @@ function drawOperationsCharts(signal, traffic, samples, {meshtastic,minutes,now}
     const plotWidth=width-inset.left-inset.right, baseline=height-inset.bottom;
     const x=stamp=>inset.left+plotWidth*(stamp-start)/(now-start);
     const y=value=>baseline-(value-low)*(baseline-inset.top)/(high-low);
+    const minutes=Math.round((now-start)/60_000);
     const svg=create('svg',{viewBox:'0 0 '+width+' '+height,width:'100%',height:'100%',role:'img',
       'aria-label':series.map(line=>line.label).join(' and ')+' ('+unit+') over the last '+minutes+' minutes'});
     const textStyle={fill:muted,'font-family':'Consolas,monospace','font-size':11};
@@ -3404,7 +3916,160 @@ function drawOperationsCharts(signal, traffic, samples, {meshtastic,minutes,now}
         'stroke-linejoin':'round','stroke-dasharray':dashed?'5 3':'none'}));
     }
     host.replaceChildren(svg);
+}
+
+let diagnosticsView={radio:'',packets:[],samples:[]};
+let diagnosticsPacketKey='';
+const diagnosticsRequests=new Set();
+function diagnosticWaterfallRows(packets,samples,now){
+  const rows=Array.from({length:60},()=>({signals:Array(32).fill(0),noise:null}));
+  const rowFor=time=>Number.isFinite(time)&&time<=now?rows[Math.floor((now-time)/5000)]:undefined;
+  const hasSignal=value=>Number.isFinite(value)&&value>=-160&&value<0;
+  for(const {time,rssi} of packets){
+    const row=rowFor(time);
+    if(row&&hasSignal(rssi))row.signals[Math.floor((rssi+160)/5)]++;
   }
+  for(const {time,noise_floor} of samples){
+    const row=rowFor(time);
+    if(row&&hasSignal(noise_floor))row.noise=noise_floor;
+  }
+  return rows;
+}
+
+function drawDiagnosticWaterfall(host,packets,samples,now){
+  const width=host.clientWidth,height=host.clientHeight;
+  if(width<80||height<55)return;
+  const rows=diagnosticWaterfallRows(packets,samples,now);
+  if(!rows.some(row=>row.noise!==null||row.signals.some(Boolean))){
+    const empty=document.createElement('p');
+    empty.className='muted operations-chart-empty';
+    empty.textContent='Waiting for packet RSSI or noise-floor readings.';
+    host.replaceChildren(empty);
+    return;
+  }
+  const make=(tag,attrs={},text)=>{
+    const element=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [key,value] of Object.entries(attrs))element.setAttribute(key,value);
+    if(text!==undefined)element.textContent=text;
+    return element;
+  };
+  const left=50,right=width-13,top=26,bottom=height-24;
+  const cellWidth=(right-left)/32,cellHeight=(bottom-top)/60;
+  const x=level=>left+(level+160)*(right-left)/160;
+  const grid='var(--line)',tone='var(--muted)',noise='var(--ops-chart-reference, #82b7ff)';
+  const text={fill:tone,'font-family':'Consolas,monospace','font-size':11};
+  const svg=make('svg',{viewBox:`0 0 ${width} ${height}`,role:'img',
+    'aria-label':'Signal level in dBm by time over the last five minutes. Brighter cells contain more received packets. Blue marks show noise floor.'});
+  svg.append(make('text',{...text,x:left,y:15},width<260?'Brighter · more packets':'Packet count · brighter is more'));
+  if(width>=335)svg.append(make('text',{...text,fill:noise,x:right,y:15,'text-anchor':'end'},'Noise floor'));
+  for(const level of (width<245?[-160,-80,0]:[-160,-120,-80,-40,0])){
+    const position=x(level);
+    svg.append(make('line',{x1:position,x2:position,y1:top,y2:bottom,stroke:grid}),
+      make('text',{...text,x:position,y:height-7,'text-anchor':level===0?'end':level===-160?'start':'middle'},level===0?'0 dBm':String(level)));
+  }
+  for(const [fraction,label] of [[0,'Now'],[.5,'−2.5 m'],[1,'−5 m']]){
+    const position=top+(bottom-top)*fraction;
+    svg.append(make('line',{x1:left,x2:right,y1:position,y2:position,stroke:grid}),
+      make('text',{...text,x:left-5,y:position+3,'text-anchor':'end'},label));
+  }
+  rows.forEach(({signals,noise:floor},index)=>{
+    const y=top+index*cellHeight;
+    const stamp=operationsTime(now-index*5000);
+    signals.forEach((count,bin)=>{
+      if(!count)return;
+      const mark=make('rect',{x:left+bin*cellWidth,y,width:Math.max(1,cellWidth-.35),height:cellHeight,
+        fill:'var(--accent)',opacity:Math.min(1,.35+(count-1)*.17)});
+      const level=-160+bin*5;
+      mark.append(make('title',{},`${stamp} · ${level} to <${level+5} dBm · ${count} ${count===1?'packet':'packets'}`));
+      svg.append(mark);
+    });
+    if(floor===null)return;
+    const mark=make('rect',{x:x(floor)-1,y,width:2,height:cellHeight,fill:noise});
+    mark.append(make('title',{},`${stamp} · Noise floor ${floor} dBm`));
+    svg.append(mark);
+  });
+  host.replaceChildren(svg);
+}
+
+function renderDiagnosticCharts(){
+  if(selected!=='Readings')return;
+  const {radio,connected,samples,packets}=diagnosticsView,now=Date.now(),start=now-300_000;
+  const meshcore=radio.startsWith('meshcore:');
+  const recent=samples.filter(sample=>Number.isFinite(sample.time)&&sample.time>=start&&sample.time<=now);
+  const fields=[['noise_floor','Noise floor','var(--ops-chart-reference)'],['tx_airtime','TX airtime','var(--accent)'],
+    ['rx_airtime','RX airtime','var(--ops-chart-reference)'],['channel_use','Channel use','#fde188']];
+  const shows=(sample,key)=>Number.isFinite(sample[key])&&(key==='noise_floor'?sample[key]<0:sample[key]>=0&&sample[key]<=100);
+  const series=fields.map(([key,label,color])=>({key,label,color,
+    points:recent.map(sample=>({time:sample.time,value:shows(sample,key)?sample[key]:null}))}));
+  const last=recent.at(-1);
+  const readout=(key,unit)=>last&&shows(last,key)?formatOverviewReading(last[key],unit):'';
+  $('diagnosticsNoiseValue').textContent=readout('noise_floor',' dBm')||(connected&&!meshcore?'Not reported':'Awaiting radio reading');
+  $('diagnosticsAirtimeValue').title=meshcore?
+    'Percentage of the interval between readings, calculated from the radio’s airtime counters.':
+    'Airtime and channel use reported by the radio.';
+  $('diagnosticsAirtimeValue').textContent=fields.slice(1).flatMap(([key,label])=>{
+    const value=readout(key,'%');
+    return value?[`${label} ${value}`]:[];
+  }).join(' · ')||'Awaiting radio reading';
+  drawRadioChart($('diagnosticsNoiseChart'),[series[0]],{
+    unit:'dBm',emptyText:'No noise-floor samples from this radio.',start,now,gapLimit:20_000
+  });
+  drawRadioChart($('diagnosticsAirtimeChart'),series.slice(1).filter(line=>line.points.some(point=>point.value!==null)),{
+    unit:'%',positive:true,emptyText:'No airtime samples from this radio yet.',start,now,gapLimit:20_000
+  });
+  drawDiagnosticWaterfall($('diagnosticsWaterfall'),packets,samples,now);
+}
+
+function renderRadioDiagnostics(){
+  const {radio,connected,error,packets}=diagnosticsView;
+  setIndicator($('diagnosticsStatus'),error?'Update unavailable':!radio?'Select a radio':
+    connected===undefined?'Reading…':connected?'Live':'Disconnected',error?'warning':connected?'good':'neutral');
+  const notice=$('diagnosticsNotice');
+  notice.hidden=!error;
+  if(notice.textContent!==(error||''))notice.textContent=error||'';
+  $('diagnosticsPacketCount').textContent=packets.length?`${packets.length} recent ${packets.length===1?'packet':'packets'}`:'';
+  const key=JSON.stringify([radio,connected,packets]);
+  if(diagnosticsPacketKey!==key){
+    diagnosticsPacketKey=key;
+    const log=$('diagnosticsPackets');
+    const rows=packets.map(packet=>{
+      const row=document.createElement('tr');
+      const nodes=packet.from||packet.to?`${packet.from??'—'} → ${packet.to??'—'}`:'—';
+      const route=[packet.route,Number.isInteger(packet.hops)?`${packet.hops} ${packet.hops===1?'hop':'hops'}`:''].filter(Boolean).join(' · ');
+      const fields=[operationsTime(packet.time),packet.type||'Unknown',formatOverviewReading(packet.rssi,' dBm'),
+        formatOverviewReading(packet.snr,' dB'),formatOverviewReading(packet.bytes,''),nodes,route||'—'];
+      for(const value of fields)row.insertCell().textContent=value;
+      return row;
+    });
+    if(!rows.length){
+      const row=document.createElement('tr'),cell=row.insertCell();
+      cell.colSpan=7;
+      cell.className='muted';
+      cell.textContent=connected?'Waiting for packets reported by this radio.':'No packets recorded for this connection.';
+      rows.push(row);
+    }
+    log.replaceChildren(...rows);
+  }
+  renderDiagnosticCharts();
+}
+
+async function refreshRadioDiagnostics(){
+  const radio=activeRadio;
+  if(selected!=='Readings'||!radioAvailable(radio)||!$('authPanel').hidden||diagnosticsRequests.has(radio))return;
+  diagnosticsRequests.add(radio);
+  try{
+    const result=await api('/api/diagnostics',undefined,radio);
+    if(selected!=='Readings'||radio!==activeRadio)return;
+    diagnosticsView={radio,connected:result.connected===true,error:result.error,
+      packets:Array.isArray(result.packets)?result.packets.filter(packet=>packet&&Number.isFinite(packet.time)):[],
+      samples:Array.isArray(result.samples)?result.samples.filter(Boolean):[]};
+  }catch(error){
+    if(selected!=='Readings'||radio!==activeRadio)return;
+    diagnosticsView.error=error.message;
+  }finally{
+    diagnosticsRequests.delete(radio);
+  }
+  renderRadioDiagnostics();
 }
 
 function renderOperationsCharts(){
@@ -3477,6 +4142,8 @@ if(typeof ResizeObserver==='function'){
   const observer=new ResizeObserver(renderOperationsCharts);
   observer.observe($('operationsSignalChart'));
   observer.observe($('operationsTrafficChart'));
+  const diagnosticsObserver=new ResizeObserver(renderDiagnosticCharts);
+  for(const id of ['diagnosticsNoiseChart','diagnosticsAirtimeChart','diagnosticsWaterfall'])diagnosticsObserver.observe($(id));
 }
 function overviewPanel(){
   const details=$('overviewRadioTemplate').content.firstElementChild.cloneNode(true);
@@ -3560,7 +4227,10 @@ function updateRadioTools(){
     renderOperations();
     if(overviewAll)renderAllRadiosOverview();
   }else if(selected==='Readings')renderReadingsPage();
-  else if(selected==='Messages')updateChatReception();
+  else if(selected==='Messages'){
+    updateChatReception();
+    syncChatRoomControls();
+  }
   else if(selected==='Contacts')updateContactHeader();
   else if(selected==='Radio actions')updateRadioActionsTarget();
   for(const option of $('radioPicker').options){
@@ -3583,9 +4253,12 @@ function updateRadioTools(){
   button.title=[snapshot?'Last checked '+snapshot.checkedAt.toLocaleTimeString():'',
     inboxCheck?'Inbox checked '+inboxCheck.toLocaleTimeString():''].filter(Boolean).join('\n');
 }
-function applyRadioStatus(id,{connected,reconnecting=false,manual_disconnect=false,ble_rssi,ble_rssi_at}){
+function applyRadioStatus(id,{connected,reconnecting=false,manual_disconnect=false,ble_rssi,ble_rssi_at,rooms}){
   if(!hasRadio(id))return false;
   const wasConnected=radioConnections.get(id);
+  const activeRooms=connected?rooms??{}:{};
+  const roomsChanged=JSON.stringify(roomSessions.get(id)??{})!==JSON.stringify(activeRooms);
+  if(roomsChanged)roomSessions.set(id,activeRooms);
   const changed=wasConnected!==connected||reconnectingRadios.has(id)!==reconnecting
     ||manuallyDisconnectedRadios.has(id)!==manual_disconnect;
   radioConnections.set(id,connected);
@@ -3604,7 +4277,7 @@ function applyRadioStatus(id,{connected,reconnecting=false,manual_disconnect=fal
   const signalChanged=previousSignal!==bluetoothSignals.get(id);
   if(connected)importInitialChannels(id);
   else if(initialChannelAttempts.get(id)===true)initialChannelAttempts.delete(id);
-  if(!changed)return signalChanged;
+  if(!changed)return signalChanged||roomsChanged;
   if(connected&&wasConnected===false&&id===activeRadio&&selected==='Settings'&&!$('loraSettings').hidden&&!loraBaseline){
     showLoRaSettings();
   }
@@ -3689,6 +4362,7 @@ async function disconnectRadio(id){
   updateRadioTools();
   try{
     await api('/api/action',{action:'disconnect'},id);
+    roomSessions.delete(id);
     manuallyDisconnectedRadios.add(id);
     radioConnections.set(id,false);
     reconnectingRadios.delete(id);
@@ -3883,6 +4557,13 @@ function rememberRadioNames(id,profile){
 }
 function save(){saveInbox(activeRadio,inbox);}
 function inboxFor(id){return id===activeRadio?inbox:readInbox(id);}
+function insertJournalMessage(messages,message){
+  let index=messages.length;
+  if(Number.isFinite(message.loggedAt)){
+    while(index>0&&Number.isFinite(messages[index-1].loggedAt)&&messages[index-1].loggedAt>message.loggedAt)index--;
+  }
+  messages.splice(index,0,message);
+}
 function markMessagesRead(id=activeRadio){
   const history=inboxFor(id);
   if(!history.unread)return;
@@ -3942,24 +4623,49 @@ function renderEmptySlots(){
     picker.value=choices.includes(selected)?selected:'';
   }
   const list=$('emptySlotList');
-  list.replaceChildren();
+  const focused=document.activeElement;
+  const sameRadio=list.dataset.radioId===activeRadio;
+  const hadSlotFocus=sameRadio&&list.contains(focused);
+  if(!sameRadio){
+    list.replaceChildren();
+    list.dataset.radioId=activeRadio;
+  }
+  // Keep existing buttons attached during inbox refreshes so keyboard focus survives.
+  const available=new Set(slots);
+  for(const item of [...list.children]){
+    if(!available.has(Number(item.dataset.slot)))item.remove();
+  }
+  let nextItem=list.firstElementChild;
   for(const slot of slots){
-    const item=document.createElement('li');
-    const control=document.createElement(slot===0?'span':'button');
-    control.textContent='Slot '+slot;
-    if(slot===0){
-      control.className='reserved-slot';
-      control.title='Primary slot';
+    const slotValue=String(slot);
+    let item=nextItem;
+    if(item?.dataset.slot===slotValue){
+      nextItem=item.nextElementSibling;
     }else{
-      control.type='button';
-      control.setAttribute('aria-label','Add channel in slot '+slot+' on '+name);
-      control.onclick=()=>{
-        picker.value=String(slot);
-        openChannelAdd();
-      };
+      item=document.createElement('li');
+      item.dataset.slot=slotValue;
+      const control=document.createElement(slot===0?'span':'button');
+      control.textContent='Slot '+slot;
+      if(slot===0){
+        control.className='reserved-slot';
+        control.title='Primary slot';
+      }else{
+        control.type='button';
+        control.onclick=()=>{
+          picker.value=slotValue;
+          openChannelAdd();
+        };
+      }
+      item.append(control);
+      list.insertBefore(item,nextItem);
     }
-    item.append(control);
-    list.append(item);
+    if(slot>0){
+      const button=item.firstElementChild,label='Add channel in slot '+slot+' on '+name;
+      if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
+    }
+  }
+  if(hadSlotFocus&&!list.contains(focused)&&document.activeElement===document.body){
+    $('emptySlotsPanel').querySelector('summary').focus({preventScroll:true});
   }
   const status=$('emptySlotStatus');
   status.hidden=slots.length>0;
@@ -4945,12 +5651,21 @@ function contactFor(prefix,history=inbox){
 }
 function groupFor(message,history=inbox){
   if(message.removedChannel)return 'archive:'+message.removedChannel.id;
+  if(message.room)return 'room:'+message.room;
   return message.channel!==undefined?'channel:'+message.channel:'contact:'+contactFor(message.peer,history);
 }
 function titleFor(id,history=inbox){
   const [kind,key]=id.split(':');
   if(kind==='archive')return history.messages.find(m=>m.removedChannel?.id===key)?.removedChannel.name||'Removed channel';
+  if(kind==='room')return history.rooms?.[key]||'Room '+key.slice(0,12);
   return kind==='channel'?(history.channels[key]||'Channel '+key):(history.contacts[key]||'Contact '+key.slice(0,12));
+}
+function roomKeyForThread(thread){
+  return /^room:([0-9a-f]{64})$/.exec(thread)?.[1]??null;
+}
+function roomThreads(history,id){
+  if(!id.startsWith('meshcore:'))return [];
+  return Object.keys(history.rooms??{}).map(key=>'room:'+key).filter(roomKeyForThread);
 }
 function loadedChannelSlot(thread,history){
   if(!thread?.startsWith('channel:'))return null;
@@ -4965,8 +5680,19 @@ function conversationLabel(thread,history){
   const name=titleFor(thread,history),slot=loadedChannelSlot(thread,history);
   return slot===null?name:name+' · Slot '+slot;
 }
+function conversationMessages(history,thread){
+  return history.messages.filter(message=>thread===''||groupFor(message,history)===thread);
+}
+function loggedMessageTime(message){
+  return Number.isFinite(message.loggedAt)?message.loggedAt:message.out?message.time:undefined;
+}
 function messageParts(message,history,thread){
   const text=message.text??'';
+  if(message.room){
+    const author=message.roomAuthor;
+    const sender=author&&(history.contacts[contactFor(author,history)]||'Node '+author.toUpperCase());
+    return {body:text,sender:message.out?'You':sender||titleFor(thread,history),channelSender:''};
+  }
   const split=message.channel!==undefined&&!message.out?text.indexOf(': '):-1;
   const channelSender=split<0?'':text.slice(0,split).trim();
   return {
@@ -5000,9 +5726,12 @@ function searchSavedMessages(radios,query,filter){
   const matches=[];
   for(const {profile,history} of radios){
     const label=radioName(profile.id);
+    // Keep each radio's journal order even when older records lack a local timestamp.
+    let orderTime=0;
     for(const message of history.messages){
+      if(Number.isFinite(message.loggedAt))orderTime=Math.max(orderTime,message.loggedAt);
       if(filter!=='all'&&message.out)continue;
-      const direct=!message.out&&message.channel===undefined&&Boolean(message.peer);
+      const direct=!message.out&&!message.room&&message.channel===undefined&&Boolean(message.peer);
       if(filter==='direct'&&!direct)continue;
       const thread=groupFor(message,history);
       const {body,sender}=messageParts(message,history,thread);
@@ -5010,10 +5739,10 @@ function searchSavedMessages(radios,query,filter){
       if((filter==='mention'&&!mention)||(filter==='mine'&&!mention&&!direct))continue;
       const conversation=conversationLabel(thread,history);
       if(query&&![body,sender,conversation].some(text=>foldMessageText(text).includes(query)))continue;
-      matches.push({radio:profile.id,label,message,body,sender,conversation,mention,direct});
+      matches.push({radio:profile.id,label,message,body,sender,conversation,mention,direct,orderTime});
     }
   }
-  return matches.sort((a,b)=>b.message.time-a.message.time);
+  return matches.toReversed().sort((a,b)=>b.orderTime-a.orderTime);
 }
 function mountMessageSearch(panel,allRadios,openMatch){
   panel.append($('messageSearchContents').content.cloneNode(true));
@@ -5086,6 +5815,11 @@ function canSendTo(thread,history,id){
   if(!thread)return false;
   const [kind,key]=thread.split(':');
   if(kind==='channel')return loadedChannelSlot(thread,history)!==null;
+  if(kind==='room'){
+    const access=roomKeyForThread(thread)&&roomSessions.get(id)?.[key];
+    return id.startsWith('meshcore:')&&Boolean(access)&&access.can_post!==false;
+  }
+  if(kind==='contact'&&Object.hasOwn(history.rooms??{},key))return false;
   return kind==='contact'&&(id.startsWith('meshcore:')?/^[0-9a-f]{64}$/i:/^![0-9a-f]{8}$/i).test(key);
 }
 function canSend(){return canSendTo(active,inbox,activeRadio);}
@@ -5093,7 +5827,7 @@ const messageEncoder=new TextEncoder();
 const messageCharacters=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 const messageBytes=text=>messageEncoder.encode(text).length;
 function messageByteLimit(id,thread){
-  return id.startsWith('meshcore:')&&thread?.startsWith('contact:')?150:165;
+  return id.startsWith('meshcore:')&&(thread?.startsWith('contact:')||roomKeyForThread(thread))?150:165;
 }
 let messageDraftCount=0;
 function watchMessageDraft(draft,getLimit){
@@ -5265,7 +5999,7 @@ function messageBubble(message,history,onReply,includeConversation=false,traffic
   const thread=groupFor(message,history);
   const {body,sender,channelSender:name}=messageParts(message,history,thread);
   const date=new Date(message.time);
-  const delivery=message.out?'Accepted by radio':Number.isInteger(message.hops)?
+  const delivery=message.out?(message.room?'Posted':'Accepted by radio'):Number.isInteger(message.hops)?
     message.hops+(message.hops===1?' hop':' hops'):message.directRoute===true?'Direct route · hops unavailable':'';
   if(trafficLog){
     const direction=document.createElement('abbr'),content=document.createElement('div');
@@ -5289,6 +6023,7 @@ function messageBubble(message,history,onReply,includeConversation=false,traffic
     meta.className='traffic-meta';
     stamp.textContent=Number.isFinite(date.getTime())?date.toLocaleString():'Time unavailable';
     if(Number.isFinite(date.getTime()))stamp.dateTime=date.toISOString();
+    if(!message.out&&Number.isFinite(message.loggedAt))stamp.title='Logged locally '+new Date(message.loggedAt).toLocaleString();
     meta.append(stamp);
     if(delivery){
       const detail=document.createElement('span');
@@ -5418,6 +6153,479 @@ const meshCoreContactName=$('meshCoreContactName');
 const meshCoreContactSave=$('saveMeshCoreContact');
 const meshCoreContactClose=$('closeMeshCoreContact');
 const meshCorePublicKey=/^[0-9a-f]{64}$/i;
+const roomJoinDialog=$('roomJoinDialog'),roomJoinPassword=$('roomJoinPassword');
+const submitRoomJoin=$('submitRoomJoin'),closeRoomJoin=$('closeRoomJoin');
+let roomJoinTarget=null;
+function openRoomJoin(id,thread,pane){
+  const key=roomKeyForThread(thread);
+  if(!key||!radioAvailable(id)||radioPaused(id))return;
+  roomJoinTarget={id,key,thread,pane};
+  $('roomJoinTitle').textContent=roomSessions.get(id)?.[key]?'Rejoin room':'Join room';
+  $('roomJoinTarget').textContent=titleFor(thread,inboxFor(id))+' · '+radioName(id);
+  $('roomJoinNotice').textContent='';
+  $('roomJoinNotice').className='muted';
+  roomJoinPassword.value='';
+  roomJoinDialog.showModal();
+}
+closeRoomJoin.onclick=()=>roomJoinDialog.close();
+roomJoinDialog.addEventListener('cancel',event=>{
+  if(submitRoomJoin.disabled)event.preventDefault();
+});
+roomJoinDialog.addEventListener('close',()=>{roomJoinPassword.value='';});
+$('roomJoinForm').onsubmit=async event=>{
+  event.preventDefault();
+  if(!roomJoinTarget||submitRoomJoin.disabled)return;
+  const {id,key,thread,pane}=roomJoinTarget,notice=$('roomJoinNotice');
+  const password=roomJoinPassword.value;
+  const problem=!radioAvailable(id)||radioPaused(id)?'Connect this radio before joining.':
+    operatorIsWorking(id)||(id===activeRadio&&channelActionsLocked())?'This radio is finishing another action. Try again shortly.':
+    messageBytes(password)>15?'Room passwords are limited to 15 UTF-8 bytes.':'';
+  if(problem){notice.className='error';notice.textContent=problem;return;}
+  const endpoint=operatorEndpoint(id);
+  operatorTasks.add(endpoint);
+  submitRoomJoin.disabled=closeRoomJoin.disabled=true;
+  roomJoinPassword.value='';
+  roomJoinPassword.readOnly=true;
+  notice.className='muted';
+  notice.textContent='Waiting for the room server…';
+  updateChannelActionButtons();
+  let reply;
+  try{
+    const result=await api('/api/action',{action:'room_join',args:{room_key:key,password},confirm:true},id);
+    if(result.event!=='room_joined'||result.data?.room_key!==key){
+      throw Error(result.event==='command_error'?radioCommandError(result.data):'The room server did not confirm the join.');
+    }
+    reply=result.data;
+  }catch(error){
+    notice.className='error';
+    notice.textContent=error.message;
+  }finally{
+    operatorTasks.delete(endpoint);
+    submitRoomJoin.disabled=closeRoomJoin.disabled=roomJoinPassword.readOnly=false;
+    updateChannelActionButtons();
+    startQueuedChannelChange();
+  }
+  if(!reply){
+    roomJoinPassword.focus();
+    status(id).catch(()=>{});
+    return;
+  }
+  roomJoinDialog.close();
+  roomSessions.set(id,{...roomSessions.get(id),[key]:{can_post:reply.can_post}});
+  radioConnections.set(id,true);
+  const history=inboxFor(id);
+  (history.rooms??={})[key]=reply.room_name||history.rooms[key]||key.slice(0,12);
+  saveInbox(id,history);
+  syncChatRoomControls();
+  updateOperatorHistory(id);
+  const currentThread=pane?.conversation.value??active;
+  if(currentThread===thread){
+    const focus=canSendTo(thread,history,id)?(pane?.draft??$('draft')):(pane?.log??$('chatTitle'));
+    focus.focus();
+  }
+  // The room can wait before pushing history. While automatic receive is off,
+  // follow the immediate check with one more inbox read for that join.
+  if(!automaticInboxEnabled(id))setTimeout(()=>{
+    if(roomSessions.get(id)?.[key]&&!radioPaused(id)&&!operatorIsWorking(id)&&!automaticInboxEnabled(id)){
+      readRoomBacklog(id,pane);
+    }
+  },3500);
+  await readRoomBacklog(id,pane);
+};
+async function readRoomBacklog(id,pane){
+  try{await receiveInbox(false,id);}
+  catch(error){
+    const feedback=pane?.feedback??$('notice');
+    feedback.className=pane?'operator-feedback error':'error';
+    feedback.textContent='Joined the room. '+error.message;
+  }finally{
+    if(id===activeRadio&&selected==='Messages')renderChat();
+    refreshSharedDashboard();
+  }
+}
+const roomHostDialog=$('roomHostDialog'),roomHostPort=$('roomHostPort'),roomHostSettings=$('roomHostSettings');
+const roomHostRadioFields={frequency:'roomHostFrequency',bandwidth:'roomHostBandwidth',spreading_factor:'roomHostSpread',coding_rate:'roomHostCoding'};
+let roomHostTarget=null,roomHostDevice=null,roomHostBusy=false;
+function roomManagementNotice(id,text,error=false){
+  const notice=$(id);
+  notice.className=error?'error':'muted';
+  notice.textContent=text;
+}
+async function roomHostTask(message,task){
+  if(roomHostBusy)return;
+  roomHostBusy=true;
+  const controls=roomHostDialog.querySelectorAll('button,input');
+  for(const control of controls)control.disabled=true;
+  roomManagementNotice('roomHostNotice',message);
+  try{await task();}
+  catch(error){roomManagementNotice('roomHostNotice',error.message,true);}
+  finally{
+    roomHostBusy=false;
+    for(const control of controls)control.disabled=false;
+  }
+}
+function findRoomHostPorts(){
+  return roomHostTask('Finding USB ports on this computer…',async()=>{
+    const {ports}=await api('/api/room-host/ports',undefined,null);
+    const options=ports.filter(port=>typeof port.address==='string').map(port=>{
+      const option=document.createElement('option');
+      option.value=port.address;
+      option.label=(port.label||port.address)+(port.in_use?' · In use':'');
+      return option;
+    });
+    $('roomHostPorts').replaceChildren(...options);
+    roomManagementNotice('roomHostNotice',options.length?'Choose the USB port for the room server.':'No USB ports were detected. Connect the room server, or enter its serial port.');
+  });
+}
+function openRoomHostSetup(target=null){
+  roomHostTarget=target;
+  roomHostDevice=null;
+  roomHostPort.value='';
+  roomHostSettings.reset();
+  roomHostSettings.hidden=true;
+  $('roomHostTitle').textContent=target?'Edit room settings by USB':'Create room';
+  $('roomHostTarget').textContent=target?'Room '+target.name:'';
+  $('roomHostTarget').hidden=!target;
+  $('roomHostRadioSettings').open=false;
+  roomHostDialog.showModal();
+  findRoomHostPorts();
+}
+function showRoomHost(result){
+  const key=typeof result.room_key==='string'?result.room_key.toLowerCase():'';
+  if(!meshCorePublicKey.test(key))throw Error('The dashboard could not verify the room server’s public key. Read it again.');
+  if(roomHostTarget&&roomHostTarget.key!==key)throw Error('This USB port belongs to a different room server. Choose the correct port.');
+  const radio=result.radio??{};
+  roomHostDevice={room_key:key,name:result.name,allow_read_only:result.allow_read_only,radio};
+  const info={public_key:key,ver:result.version};
+  if(Number.isFinite(radio.frequency))info.radio_freq=radio.frequency;
+  if(Number.isFinite(radio.bandwidth))info.radio_bw=radio.bandwidth;
+  if(result.clock)info.clock=result.clock;
+  $('roomHostInfo').replaceChildren(responseFields(info));
+  $('roomHostName').value=result.name||'';
+  $('roomHostReadOnlyField').hidden=typeof result.allow_read_only!=='boolean';
+  $('roomHostReadOnly').checked=result.allow_read_only===true;
+  $('roomHostRadioSettings').hidden=!Object.keys(roomHostRadioFields).every(field=>Number.isFinite(radio[field]));
+  for(const [field,id] of Object.entries(roomHostRadioFields)){
+    $(id).required=!$('roomHostRadioSettings').hidden;
+    $(id).value=Number.isFinite(radio[field])?radio[field]:'';
+  }
+  roomHostSettings.hidden=false;
+}
+function roomHostChanges(values,current,editable=['name','admin_password','guest_password','allow_read_only','radio']){
+  const changes={},controls=/[\x00-\x1f\x7f]/u;
+  if(editable.includes('name')){
+    const name=values.name.trim();
+    if(!name||controls.test(values.name)||messageBytes(name)>31)throw Error('Enter a room name of 1–31 UTF-8 bytes with no control characters.');
+    if(/[\[\]\\:,?*]/u.test(name))throw Error('Room names cannot contain brackets, backslashes, colons, commas, question marks, or asterisks.');
+    if(name!==current.name)changes.name=name;
+  }
+  for(const field of ['admin_password','guest_password']){
+    const password=values[field];
+    if(!editable.includes(field)||!password)continue;
+    if(controls.test(password)||messageBytes(password)>15||password.trim()!==password){
+      throw Error('Room passwords can use up to 15 UTF-8 bytes without control characters or spaces at either end.');
+    }
+    changes[field]=password;
+  }
+  if(changes.admin_password&&changes.admin_password===changes.guest_password)throw Error('Choose different admin and guest passwords.');
+  if(editable.includes('allow_read_only')&&typeof current.allow_read_only==='boolean'&&values.allow_read_only!==current.allow_read_only){
+    changes.allow_read_only=values.allow_read_only;
+  }
+  if(editable.includes('radio')&&values.radio&&Object.keys(values.radio).some(key=>values.radio[key]!==current.radio[key]))changes.radio=values.radio;
+  return changes;
+}
+$('createRoom').onclick=()=>openRoomHostSetup();
+$('setupRoomServer').onclick=()=>openRoomHostSetup();
+$('refreshRoomPorts').onclick=findRoomHostPorts;
+$('closeRoomHost').onclick=()=>roomHostDialog.close();
+roomHostDialog.addEventListener('cancel',event=>{if(roomHostBusy)event.preventDefault();});
+roomHostDialog.addEventListener('close',()=>{roomHostSettings.reset();});
+roomHostPort.oninput=()=>{
+  if(!roomHostDevice)return;
+  roomHostDevice=null;
+  roomHostSettings.reset();
+  roomHostSettings.hidden=true;
+  roomManagementNotice('roomHostNotice','Read the room server on the new port before editing.');
+};
+$('roomHostPortForm').onsubmit=event=>{
+  event.preventDefault();
+  const address=roomHostPort.value.trim();
+  if(!address)return;
+  roomHostDevice=null;
+  roomHostSettings.reset();
+  roomHostSettings.hidden=true;
+  roomHostTask('Reading the room server over USB…',async()=>{
+    const result=await api('/api/room-host',{operation:'read',address},null);
+    showRoomHost(result);
+    roomManagementNotice('roomHostNotice','Room server verified.');
+  });
+};
+roomHostSettings.onsubmit=event=>{
+  event.preventDefault();
+  const device=roomHostDevice,address=roomHostPort.value.trim();
+  if(!device||roomHostBusy)return;
+  let changes;
+  try{
+    changes=roomHostChanges({name:$('roomHostName').value,admin_password:$('roomHostAdminPassword').value,
+      guest_password:$('roomHostGuestPassword').value,allow_read_only:$('roomHostReadOnly').checked,
+      radio:$('roomHostRadioSettings').hidden?null:Object.fromEntries(Object.entries(roomHostRadioFields).map(([key,id])=>[key,$(id).valueAsNumber]))},device);
+  }catch(error){roomManagementNotice('roomHostNotice',error.message,true);return;}
+  if(!Object.keys(changes).length){roomManagementNotice('roomHostNotice','There are no changes to save.');return;}
+  if(!window.confirm('Save changes to '+(device.name||'this room server')+' on '+address+'?'))return;
+  $('roomHostAdminPassword').value='';
+  $('roomHostGuestPassword').value='';
+  roomHostTask('Saving room settings over USB…',async()=>{
+    const result=await api('/api/room-host',{operation:'save',address,expected_key:device.room_key,changes,confirm:true},null);
+    if(result.room_key!==device.room_key)throw Error('The dashboard could not verify the room server after saving. Read it again.');
+    showRoomHost(result);
+    const saved=(result.applied??[]).map(key=>key==='allow_read_only'?'read-only access':pretty(key)).join(', ');
+    const unconfirmed=(result.unconfirmed??[]).map(key=>pretty(key)).join(', ');
+    roomManagementNotice('roomHostNotice',[saved?'Saved '+saved+'.':'',result.error,
+      unconfirmed?'Check '+unconfirmed+' before retrying.':'',result.reboot_required?'Restart the radio to apply LoRa changes.':'',
+      result.warning].filter(Boolean).join(' ')||'Room settings confirmed.',Boolean(result.error||unconfirmed));
+  });
+};
+$('announceRoomHost').onclick=()=>{
+  const device=roomHostDevice,address=roomHostPort.value.trim();
+  if(!device||roomHostBusy||!window.confirm('Broadcast an announcement for '+(device.name||'this room')+'?'))return;
+  roomHostTask('Announcing the room…',async()=>{
+    const result=await api('/api/room-host',{operation:'announce',address,expected_key:device.room_key,confirm:true},null);
+    if(result.room_key!==device.room_key||!result.announced)throw Error('The room server did not confirm the announcement.');
+    roomManagementNotice('roomHostNotice','Room announced. Use Find rooms on your MeshCore companion once it receives the announcement.');
+  });
+};
+$('syncRoomHostClock').onclick=()=>{
+  const device=roomHostDevice,address=roomHostPort.value.trim();
+  if(!device||roomHostBusy||!window.confirm('Set the clock on '+(device.name||'this room server')+' from this computer?'))return;
+  roomHostTask('Synchronizing the room clock…',async()=>{
+    const result=await api('/api/room-host',{operation:'sync_clock',address,expected_key:device.room_key,confirm:true},null);
+    if(result.room_key!==device.room_key||!result.clock)throw Error('The room server did not confirm the clock update.');
+    const clock=typeof result.clock==='number'?responseDate(result.clock):result.clock;
+    roomManagementNotice('roomHostNotice','Room clock synchronized · '+clock);
+  });
+};
+const roomAdminDialog=$('roomAdminDialog'),roomAdminPassword=$('roomAdminPassword');
+const roomAdminSettings=$('roomAdminSettings');
+let roomAdminTarget=null,roomAdminBusy=false;
+let roomAdminSettingsSnapshot=null,roomAdminUnverifiedDraft=null;
+function resetRoomAdminSettings(){
+  roomAdminSettingsSnapshot=null;
+  roomAdminUnverifiedDraft=null;
+  roomAdminSettings.reset();
+  roomAdminSettings.hidden=true;
+  $('roomAdminRadioReadings').hidden=true;
+  $('roomAdminRadioValues').replaceChildren();
+}
+function showRoomAdminSettings(data,draft={}){
+  const reported=Array.isArray(data.editable)?data.editable:[];
+  const canRename=reported.includes('name')&&typeof data.name==='string';
+  const canChangeAccess=reported.includes('allow_read_only')&&typeof data.allow_read_only==='boolean';
+  const editable=[];
+  if(canRename)editable.push('name');
+  if(canChangeAccess)editable.push('allow_read_only');
+  roomAdminSettingsSnapshot={name:data.name,allow_read_only:data.allow_read_only,radio:data.radio,editable};
+  $('roomAdminNameField').hidden=!canRename;
+  $('roomAdminName').value=draft.name??data.name??'';
+  $('roomAdminReadOnlyField').hidden=!canChangeAccess;
+  $('roomAdminReadOnly').checked=draft.allow_read_only??data.allow_read_only??false;
+  roomAdminSettings.hidden=!editable.length;
+  const radio=data.radio??{},radioReadings={};
+  for(const [key,reading] of Object.entries({radio_freq:radio.frequency,radio_bw:radio.bandwidth,
+    spreading_factor:radio.spreading_factor,coding_rate:radio.coding_rate})){
+    if(Number.isFinite(reading))radioReadings[key]=reading;
+  }
+  $('roomAdminRadioReadings').hidden=!Object.keys(radioReadings).length;
+  $('roomAdminRadioValues').replaceChildren(responseFields(radioReadings));
+  if(typeof data.name==='string'&&data.name){
+    roomAdminTarget.name=data.name;
+    $('roomAdminTarget').textContent=data.name+' · '+radioName(roomAdminTarget.id);
+  }
+}
+function roomAdminSaveResult(snapshot,changes,result){
+  const current={...snapshot},remaining={...changes};
+  for(const [field,requested] of Object.entries(changes)){
+    if(typeof result[field]===typeof requested)current[field]=result[field];
+    else if(result.applied?.includes(field))current[field]=requested;
+    if(result.applied?.includes(field))delete remaining[field];
+  }
+  return {current,remaining};
+}
+function openRoomAdmin(id,thread){
+  const key=roomKeyForThread(thread);
+  if(!key||!radioAvailable(id))return;
+  const name=titleFor(thread,inboxFor(id));
+  roomAdminTarget={id,key,name};
+  $('roomAdminTarget').textContent=name+' · '+radioName(id);
+  $('roomAdminReadings').replaceChildren();
+  resetRoomAdminSettings();
+  roomAdminPassword.value='';
+  const signedIn=roomSessions.get(id)?.[key]?.is_admin===true;
+  $('roomAdminTools').hidden=!signedIn;
+  roomManagementNotice('roomAdminNotice',signedIn?'Signed in as room admin.':'');
+  roomAdminDialog.showModal();
+}
+async function roomAdminTask(message,task){
+  if(!roomAdminTarget||roomAdminBusy)return;
+  const {id,key}=roomAdminTarget;
+  if(!radioAvailable(id)||radioPaused(id)){
+    roomManagementNotice('roomAdminNotice','Connect this MeshCore radio before administering the room.',true);
+    return;
+  }
+  if(operatorIsWorking(id)||(id===activeRadio&&channelActionsLocked())){
+    roomManagementNotice('roomAdminNotice','This radio is finishing another action. Try again shortly.',true);
+    return;
+  }
+  const endpoint=operatorEndpoint(id),controls=roomAdminDialog.querySelectorAll('button:enabled,input:enabled');
+  operatorTasks.add(endpoint);
+  roomAdminBusy=true;
+  for(const control of controls)control.disabled=true;
+  roomManagementNotice('roomAdminNotice',message);
+  updateChannelActionButtons();
+  try{await task(id,key);}
+  catch(error){roomManagementNotice('roomAdminNotice',error.message,true);}
+  finally{
+    operatorTasks.delete(endpoint);
+    roomAdminBusy=false;
+    for(const control of controls)control.disabled=false;
+    $('saveRoomAdminSettings').disabled=roomAdminUnverifiedDraft!==null;
+    updateChannelActionButtons();
+    startQueuedChannelChange();
+  }
+}
+$('closeRoomAdmin').onclick=()=>roomAdminDialog.close();
+roomAdminDialog.addEventListener('cancel',event=>{if(roomAdminBusy)event.preventDefault();});
+roomAdminDialog.addEventListener('close',()=>{
+  roomAdminPassword.value='';
+  resetRoomAdminSettings();
+});
+$('roomSettingsOnUsb').onclick=()=>{
+  const target=roomAdminTarget;
+  roomAdminDialog.close();
+  openRoomHostSetup(target);
+};
+$('roomAdminForm').onsubmit=event=>{
+  event.preventDefault();
+  const password=roomAdminPassword.value;
+  if(messageBytes(password)>15){roomManagementNotice('roomAdminNotice','Room passwords are limited to 15 UTF-8 bytes.',true);return;}
+  roomAdminPassword.value='';
+  $('roomAdminTools').hidden=true;
+  $('roomAdminReadings').replaceChildren();
+  resetRoomAdminSettings();
+  roomAdminTask('Waiting for the room server to confirm admin access…',async(id,key)=>{
+    const result=await api('/api/action',{action:'room_admin_login',args:{room_key:key,password},confirm:true},id);
+    if(result.event!=='room_admin_login'||result.data?.room_key!==key||result.data?.is_admin!==true){
+      throw Error('The room server did not confirm admin access.');
+    }
+    roomSessions.set(id,{...roomSessions.get(id),[key]:{can_post:result.data.can_post,is_admin:true}});
+    $('roomAdminTools').hidden=false;
+    roomManagementNotice('roomAdminNotice','Signed in as room admin.');
+    syncChatRoomControls();
+    updateOperatorHistory(id);
+  });
+};
+$('readRoomAdminSettings').onclick=()=>roomAdminTask('Reading room settings over the mesh…',async(id,key)=>{
+  const result=await api('/api/action',{action:'room_admin_settings',args:{room_key:key},confirm:true},id);
+  if(result.event!=='room_admin_settings'||result.data?.room_key!==key)throw Error('The room server did not return its settings.');
+  const data=result.data;
+  showRoomAdminSettings(data,roomAdminUnverifiedDraft??{});
+  if(!roomAdminSettings.hidden)roomAdminUnverifiedDraft=null;
+  roomManagementNotice('roomAdminNotice',[data.error,...(data.warnings??[])].filter(Boolean).join(' ')||
+    (roomAdminSettings.hidden?'This room server did not report settings that can be edited over the mesh.':'Room settings read.'),Boolean(data.error));
+});
+roomAdminSettings.onsubmit=event=>{
+  event.preventDefault();
+  const snapshot=roomAdminSettingsSnapshot;
+  if(!snapshot||!roomAdminTarget||roomAdminBusy||roomAdminUnverifiedDraft!==null)return;
+  const name=$('roomAdminName').value;
+  const edited=snapshot.editable.filter(field=>field!=='name'||name!==snapshot.name);
+  let changes;
+  try{
+    changes=roomHostChanges({name,allow_read_only:$('roomAdminReadOnly').checked},snapshot,edited);
+  }catch(error){roomManagementNotice('roomAdminNotice',error.message,true);return;}
+  if(!Object.keys(changes).length){roomManagementNotice('roomAdminNotice','There are no changes to save.');return;}
+  if(!window.confirm('Save settings for '+roomAdminTarget.name+' over the mesh using '+radioName(roomAdminTarget.id)+'?'))return;
+  roomAdminTask('Saving room settings over the mesh…',async(id,key)=>{
+    let data;
+    try{
+      const result=await api('/api/action',{action:'room_admin_save_settings',args:{room_key:key,changes},confirm:true},id);
+      if(result.event!=='room_admin_settings_saved'||result.data?.room_key!==key)throw Error('The dashboard could not confirm the save.');
+      data=result.data;
+    }catch(error){
+      roomAdminUnverifiedDraft=changes;
+      throw Error(error.message+' Read room settings before retrying.');
+    }
+    const {current,remaining}=roomAdminSaveResult(snapshot,changes,data);
+    const unconfirmed=data.unconfirmed?.length>0;
+    if(unconfirmed)roomAdminUnverifiedDraft=remaining;
+    showRoomAdminSettings(current,remaining);
+    const saved=(data.applied??[]).map(field=>field==='allow_read_only'?'read-only access':'room name').join(', ');
+    roomManagementNotice('roomAdminNotice',[saved?'Saved '+saved+'.':'',data.error,
+      unconfirmed?'Read room settings before retrying.':'',...(data.warnings??[])].filter(Boolean).join(' ')||
+      'No changes were confirmed.',Boolean(data.error||unconfirmed||!saved));
+  });
+};
+$('readRoomAdminStatus').onclick=()=>roomAdminTask('Reading room server status…',async(id,key)=>{
+  const result=await api('/api/action',{action:'room_admin_status',args:{room_key:key},confirm:true},id);
+  if(result.event!=='room_admin_status'||result.data?.room_key!==key)throw Error('The room server did not return its status.');
+  const readings=$('roomAdminReadings');
+  readings.replaceChildren();
+  let hasReadings=false;
+  for(const [label,value] of [['Status',result.data.status],['Telemetry',result.data.telemetry]]){
+    const heading=document.createElement('h3');
+    heading.textContent=label;
+    const available=value&&Object.keys(value).length>0;
+    if(available)hasReadings=true;
+    readings.append(heading,available?responseValue('',value):'Unavailable');
+  }
+  roomManagementNotice('roomAdminNotice',result.data.warnings?.join(' ')||
+    (hasReadings?'Room server readings updated.':'Room server readings are unavailable.'),!hasReadings);
+});
+function mountRoomControls(mount,pane=null){
+  mount.append($('roomControls').content.cloneNode(true));
+  const row=mount.firstElementChild,status=row.querySelector('[role="status"]');
+  const join=row.querySelector('.join-room-button'),manage=row.querySelector('.manage-room-button');
+  return (id,thread)=>{
+    const key=roomKeyForThread(thread),access=roomSessions.get(id)?.[key],paused=radioPaused(id);
+    const open=Boolean(key)&&id.startsWith('meshcore:');
+    row.hidden=!open;
+    if(!open)return;
+    const canPost=access?.can_post;
+    if(access)setIndicator(status,canPost===false?'Joined · Read only':canPost===true?'Joined':'Joined · Posting permission unknown','good');
+    else setIndicator(status,paused?'Connect radio to join':'Join required',paused?'neutral':'warning');
+    join.textContent=access?'Rejoin room':'Join room';
+    join.disabled=paused||operatorIsWorking(id);
+    join.onclick=()=>openRoomJoin(id,thread,pane);
+    manage.onclick=()=>openRoomAdmin(id,thread);
+  };
+}
+const renderChatRoomControls=mountRoomControls($('chatRoomControls'));
+function syncChatRoomControls(){
+  renderChatRoomControls(activeRadio,active);
+  $('draft').disabled=!canSend();
+  $('send').disabled=chatBusy||!canSend()||chatScope.blocksSend();
+  syncChatEmojiPicker();
+}
+function nearbyRoomButton(node,core){
+  if(!core||nodeMapKind(node,core)!=='room')return null;
+  const reported=node.details?.type===3?(node.details.public_key??node.id):null;
+  const key=(reported??node.id).toLowerCase();
+  if(!meshCorePublicKey.test(key)||(!reported&&!Object.hasOwn(inboxFor(activeRadio).rooms??{},key)))return null;
+  const button=document.createElement('button'),id=activeRadio;
+  button.type='button';
+  button.textContent='Open room';
+  button.onclick=()=>{
+    if(activeRadio!==id)return;
+    nodeMap?.closePopup();
+    const history=inboxFor(id);
+    (history.rooms??={})[key]=node.name||history.rooms[key]||key.slice(0,12);
+    saveInbox(id,history);
+    active='room:'+key;
+    chatSearchTarget=null;
+    tab('Messages');
+    $('chatTitle').focus();
+  };
+  return button;
+}
 let meshCoreContactTarget=null;
 function contactImportFeedback(message,error=false){
   const notice=$('meshCoreContactNotice');
@@ -5530,10 +6738,11 @@ $('chatLatest').onclick=()=>{
 };
 function renderChat(){
   const threads=$('threads'), bubbles=$('bubbles'), remove=$('removeChannel');
-  const lists={channel:threads,contact:$('directThreads'),archive:$('removedChannelThreads')};
+  const lists={channel:threads,contact:$('directThreads'),archive:$('removedChannelThreads'),room:$('roomThreads')};
   const focusedThread=document.activeElement?.dataset.thread;
   $('messageRadioName').textContent=activeRadio?'on '+radioName():'';
   $('addMeshCoreContact').hidden=!meshcoreMode();
+  $('roomConversations').hidden=!meshcoreMode();
   const scrollTop=bubbles.scrollTop;
   const atBottom=bubbles.scrollHeight-bubbles.clientHeight-scrollTop<20;
   for(const list of Object.values(lists))list.replaceChildren();
@@ -5541,7 +6750,8 @@ function renderChat(){
   if($('publicChannels').open)renderPublicChannels();
   const ids=new Set([
     ...loadedChannelThreads(inbox),
-    ...Object.keys(inbox.contacts).map(k=>'contact:'+k),
+    ...roomThreads(inbox,activeRadio),
+    ...Object.keys(inbox.contacts).filter(key=>!Object.hasOwn(inbox.rooms??{},key)).map(key=>'contact:'+key),
     ...inbox.messages.map(message=>groupFor(message))
   ]);
   active=ids.has(active)?active:ids.values().next().value;
@@ -5559,6 +6769,10 @@ function renderChat(){
       const removed=$('removedChannelConversations');
       removed.hidden=entries.length===0;
       if(!sameThread&&active?.startsWith('archive:'))removed.open=true;
+    }else if(kind==='room'){
+      $('roomThreadCount').textContent=entries.length?'('+entries.length+')':'';
+      $('emptyRoomThreads').hidden=entries.length>0;
+      if(!sameThread&&roomKeyForThread(active))$('roomConversations').open=true;
     }else if(!entries.length){
       const hint=document.createElement('small');
       hint.textContent=query?'No saved channels match.':'No channels loaded.';
@@ -5613,7 +6827,7 @@ function renderChat(){
   chatScope.sync(activeRadio,active,inbox);
   if(selected==='Messages'){
     updateChatReception();
-    const messages=inbox.messages.filter(message=>groupFor(message)===active).sort((a,b)=>a.time-b.time);
+    const messages=conversationMessages(inbox,active);
     const transmitted=messages.filter(message=>message.out).length;
     const count=$('chatTrafficCount');
     count.hidden=!messages.length;
@@ -5641,8 +6855,7 @@ function renderChat(){
       renderedChatThread=active;
     }
   }
-  $('draft').disabled=!canSend();
-  syncChatEmojiPicker();
+  syncChatRoomControls();
   chatMessageDraft.sync();
   refreshMessageSearch();
 }
@@ -5703,13 +6916,33 @@ async function catalogImport(id=activeRadio){
   history=inboxFor(id);
   history.channelScanComplete=skipped.length===0;
   saveInbox(id,history);
-  const contacts=await request('get_contacts');
-  if(contacts.event!=='contacts')throw Error('Channels were saved. The radio did not return contacts.');
+  try{await readMessageContacts(id);}
+  catch(error){throw Error('Channels were saved. '+error.message);}
   history=inboxFor(id);
-  history.contacts=Object.fromEntries(Object.entries(contacts.data||{}).map(([key,value])=>[key,value.adv_name||key.slice(0,12)]));
-  saveInbox(id,history);
   return 'Imported '+Object.keys(history.channels).length+' channels and '+Object.keys(history.contacts).length+' contacts.'+(skipped.length?' Unread slots: '+skipped.join(', ')+'.':'');
 }
+async function readMessageContacts(id){
+  const result=await api('/api/action',{action:'get_contacts'},id);
+  if(result.event!=='contacts')throw Error('The radio did not return contacts.');
+  const history=inboxFor(id);
+  const entries=Object.entries(result.data??{});
+  history.contacts=Object.fromEntries(entries.map(([key,contact])=>[key,contact.adv_name||key.slice(0,12)]));
+  if(id.startsWith('meshcore:')){
+    const rooms=entries.filter(([key,contact])=>contact.type===3&&meshCorePublicKey.test(key));
+    for(const [key,contact] of rooms)(history.rooms??={})[key.toLowerCase()]=contact.adv_name||key.slice(0,12);
+  }
+  saveInbox(id,history);
+}
+$('findRoomServers').onclick=async()=>{
+  const id=activeRadio;
+  if(automaticRadioRead)await activeBackgroundRead;
+  if(id!==activeRadio)return;
+  chatTask(async()=>{
+    await readMessageContacts(id);
+    const count=roomThreads(inboxFor(id),id).length;
+    return count?'Found '+count+(count===1?' room.':' rooms.'):'No room servers are saved in this radio’s contacts.';
+  });
+};
 function automaticInboxEnabled(id){
   return id===activeRadio?$('listen').checked:receiveFromAll();
 }
@@ -5746,7 +6979,7 @@ async function receiveInbox(quiet=false,id=activeRadio){
   try{
     // Check storage before taking a message out of the radio's inbox.
     saveInbox(id,id===activeRadio?inbox:readInbox(id));
-    for(;count<(quiet?10:100);count++){
+    for(let attempt=0;attempt<(quiet?10:100);attempt++){
       if(quiet&&!canReceiveAutomatically(id))return count?'Imported '+count+' messages.':'';
       const result=await api('/api/action',{action:'get_msg',args:{},confirm:true,background:quiet},id);
       if(result.skipped)return count?'Imported '+count+' messages.':'';
@@ -5763,13 +6996,17 @@ async function receiveInbox(quiet=false,id=activeRadio){
       }
       const p=result.data||{};
       const destination=inboxFor(id);
+      // A replay can have valid room data without a newly saved message.
+      if(p.room_key&&!result.saved_message&&!result.dashboard_error)continue;
+      if(p.room_key)(destination.rooms??={})[p.room_key]=p.room_name||destination.rooms[p.room_key]||p.room_key.slice(0,12);
+      const loggedAt=Date.now();
       const message=result.saved_message??{
-        channel:p.channel_idx,peer:p.pubkey_prefix,text:p.text??'',
-        time:p.sender_timestamp?p.sender_timestamp*1000:Date.now(),hops:p.hops,directRoute:p.directRoute
+        channel:p.channel_idx,peer:p.pubkey_prefix,room:p.room_key,roomAuthor:p.room_author,text:p.text??'',
+        time:p.sender_timestamp?p.sender_timestamp*1000:loggedAt,loggedAt,hops:p.hops,directRoute:p.directRoute,localOnly:true
       };
-      if(!result.saved_message)message.localOnly=true;
       if(message.id&&destination.messages.some(saved=>saved.id===message.id))continue;
-      destination.messages.push(message);
+      insertJournalMessage(destination.messages,message);
+      count++;
       const seen=(id===activeRadio&&selected==='Messages')||operatorShowsMessage(id,message,destination);
       if(!seen)destination.unread=(destination.unread||0)+1;
       saveInbox(id,destination);
@@ -6070,41 +7307,118 @@ document.addEventListener('visibilitychange',()=>{
 });
 async function sendRadioMessage(id,thread,text){
   const history=inboxFor(id);
-  if(!canSendTo(thread,history,id))throw Error('Choose a saved channel or contact to send to.');
+  const room=roomKeyForThread(thread);
+  if(!canSendTo(thread,history,id))throw Error(room?'Join a room with posting access first.':'Choose a saved channel or contact to send to.');
   if(libraryBusyFor(id))throw Error('Wait for the channel operation to finish before sending.');
   const [kind,key]=thread.split(':');
   const isChannel=kind==='channel';
   const limit=messageByteLimit(id,thread);
   if(messageBytes(text)>limit)throw Error('Message is limited to '+limit+' UTF-8 bytes.');
-  const args=isChannel?{chan:Number(key),msg:text,expected_channel_name:history.channels[key],
+  const args=room?{room_key:room,msg:text}:isChannel?{chan:Number(key),msg:text,expected_channel_name:history.channels[key],
     expected_channel_id:history.librarySlots?.[key]?.id}:{dst:key,msg:text};
   const result=await api('/api/action',{
-    action:isChannel?'send_chan_msg':'send_msg',args,confirm:true
+    action:room?'room_send':isChannel?'send_chan_msg':'send_msg',args,confirm:true
   },id);
-  if(result.event!==(isChannel?'command_ok':'message_sent')){
+  if(room&&result.event!=='room_posted'){
+    throw Error(result.event==='command_error'?radioCommandError(result.data):'The room server did not acknowledge the post.');
+  }
+  if(!room&&result.event!==(isChannel?'command_ok':'message_sent')){
     const reason=result.data?.reason ?? result.data?.error_code ?? result.event ?? 'no reply';
     throw Error(['The radio did not confirm this send ('+reason+').',result.scope_warning].filter(Boolean).join(' '));
   }
   const current=inboxFor(id);
-  const message=result.saved_message??{channel:isChannel?Number(key):undefined,peer:isChannel?undefined:key,text,time:Date.now(),out:true,localOnly:true};
-  if(!message.id||!current.messages.some(saved=>saved.id===message.id))current.messages.push(message);
+  const loggedAt=Date.now();
+  const message=result.saved_message??{...(room?{room}:isChannel?{channel:Number(key)}:{peer:key}),text,time:loggedAt,loggedAt,out:true,localOnly:true};
+  if(!message.id||!current.messages.some(saved=>saved.id===message.id))insertJournalMessage(current.messages,message);
   saveInbox(id,current);
   return [result.dashboard_error,result.scope_warning].filter(Boolean).join(' ');
 }
 $('compose').onsubmit=event=>{
   event.preventDefault();
-  const text=$('draft').value.trim();
+  const draft=$('draft').value,text=draft.trim();
   if(!text||!canSend()||chatScope.blocksSend())return;
   const id=activeRadio,thread=active;
   chatTask(async()=>{
     const warning=await sendRadioMessage(id,thread,text);
-    $('draft').value='';
-    return ['The radio accepted the message.',warning].filter(Boolean).join(' ');
+    if($('draft').value===draft)$('draft').value='';
+    return [roomKeyForThread(thread)?'Posted to the room.':'The radio accepted the message.',warning].filter(Boolean).join(' ');
   });
 };
 const operatorPanels=new Map(),operatorTasks=new Set();
 const operatorPageSize=60;
+const operatorPanelLimit=6;
+const operatorRadioDialog=$('operatorRadioDialog');
+const operatorRadioChoices=$('operatorRadioChoices');
+let operatorVisibleRadios=readOperatorRadioPreference(localStorage.getItem(operatorVisibleRadiosPreference));
+let operatorRadioSelectionPending=null;
 let operatorReturnTab='Overview';
+
+function readOperatorRadioPreference(value){
+  try{
+    const radios=JSON.parse(value);
+    if(Array.isArray(radios)&&radios.every(id=>typeof id==='string'))return radios;
+  }catch{}
+  return null;
+}
+function visibleOperatorRadioIds(){
+  const ids=profiles.map(({id})=>id);
+  return [...new Set(operatorVisibleRadios??ids)].filter(id=>ids.includes(id)).slice(0,operatorPanelLimit);
+}
+function updateOperatorLayoutSummary(){
+  const visible=new Set(visibleOperatorRadioIds());
+  const hidden=profiles.filter(({id})=>!visible.has(id));
+  const unread=hidden.reduce((total,{id})=>total+(unreadByRadio.get(id)??readInbox(id).unread??0),0);
+  const summary=visible.size+' of '+profiles.length+' radios shown';
+  const background=hidden.length+' hidden'+(unread?' · '+unread+' unread':'');
+  if($('operatorPanelSummary').textContent!==summary)$('operatorPanelSummary').textContent=summary;
+  const notice=$('operatorHiddenRadios');
+  if(notice.textContent!==background)notice.textContent=background;
+  notice.hidden=!hidden.length;
+}
+function updateOperatorRadioChoices(){
+  const choices=[...operatorRadioChoices.querySelectorAll('input')];
+  const count=choices.filter(input=>input.checked).length;
+  const limit=Math.min(choices.length,operatorPanelLimit);
+  for(const input of choices)input.disabled=!input.checked&&count>=limit;
+  $('operatorRadioCount').textContent=count+' of '+limit+' selected'+
+    (count===operatorPanelLimit&&choices.length>operatorPanelLimit?' · Uncheck a radio to choose another.':'');
+}
+$('operatorChooseRadios').onclick=()=>{
+  const visible=new Set(visibleOperatorRadioIds());
+  const rows=profiles.map(({id})=>{
+    const label=document.createElement('label'), input=document.createElement('input');
+    input.type='checkbox';
+    input.value=id;
+    input.checked=visible.has(id);
+    label.className='operator-radio-choice';
+    label.append(input,radioOptionText(id));
+    return label;
+  });
+  operatorRadioChoices.replaceChildren(operatorRadioChoices.querySelector('legend'),...rows);
+  $('operatorRadioReceiveAll').checked=$('receiveFromBoth').checked;
+  updateOperatorRadioChoices();
+  operatorRadioDialog.showModal();
+};
+operatorRadioChoices.onchange=updateOperatorRadioChoices;
+$('operatorRadioCancel').onclick=()=>operatorRadioDialog.close();
+$('operatorRadioForm').onsubmit=event=>{
+  event.preventDefault();
+  operatorVisibleRadios=[...operatorRadioChoices.querySelectorAll('input:checked')].map(input=>input.value)
+    .filter(hasRadio).slice(0,operatorPanelLimit);
+  const pending=saveSharedPreference(operatorVisibleRadiosPreference,JSON.stringify(operatorVisibleRadios));
+  operatorRadioSelectionPending=pending;
+  pending.finally(()=>{
+    if(operatorRadioSelectionPending===pending)operatorRadioSelectionPending=null;
+  });
+  const receive=$('receiveFromBoth'),enabled=$('operatorRadioReceiveAll').checked;
+  if(receive.checked!==enabled){
+    receive.checked=enabled;
+    saveSharedPreference(receiveBothPreference,String(enabled));
+    updateListenSetting();
+  }
+  operatorRadioDialog.close();
+  renderOperatorMode();
+};
 
 const operatorSelectionKey=id=>'radio.dashboard.operatorConversation.'+id;
 function loadOperatorSelection(id){
@@ -6119,7 +7433,7 @@ function operatorChannelName(thread,history){
 }
 function operatorRecipient(pane){
   const thread=pane.conversation.value;
-  return canSendTo(thread,pane.history,pane.profile.id)?thread:pane.destination.value;
+  return roomKeyForThread(thread)||canSendTo(thread,pane.history,pane.profile.id)?thread:pane.destination.value;
 }
 function setOperatorOptions(select,groups,placeholder){
   select.replaceChildren(new Option(placeholder,''));
@@ -6139,7 +7453,8 @@ function operatorBusyNotice(){
 }
 function operatorShowsMessage(id,message,history){
   const pane=operatorPanels.get(id);
-  return selected==='Operator Mode'&&!document.hidden&&pane
+  return selected==='Operator Mode'&&!document.hidden&&pane&&!pane.card.hidden
+    &&visibleOperatorRadioIds().includes(id)
     &&(!pane.conversation.value||pane.conversation.value===groupFor(message,history));
 }
 function updateOperatorName(pane){
@@ -6179,8 +7494,9 @@ function updateOperatorTraffic(pane,messages){
   const now=Date.now(),binDuration=10*60_000,start=now-6*binDuration;
   const counts=Array.from({length:6},()=>[0,0]);
   for(const message of messages){
-    if(!Number.isFinite(message.time)||message.time<start||message.time>now)continue;
-    const bin=Math.min(5,Math.floor((message.time-start)/binDuration));
+    const loggedAt=loggedMessageTime(message);
+    if(!Number.isFinite(loggedAt)||loggedAt<start||loggedAt>now)continue;
+    const bin=Math.min(5,Math.floor((loggedAt-start)/binDuration));
     counts[bin][message.out?1:0]++;
   }
   const signature=JSON.stringify(counts);
@@ -6195,7 +7511,7 @@ function updateOperatorTraffic(pane,messages){
     return before+' to '+after+' minutes ago: '+received+' RX, '+sent+' TX';
   };
   pane.trafficBars.setAttribute('aria-label',rx||tx?
-    'Saved messages by message time. '+counts.map(describe).join('. '):'No saved messages in the last hour');
+    'Messages by local log time. '+counts.map(describe).join('. '):'No messages logged in the last hour');
   pane.trafficBars.replaceChildren(...counts.map(([received,sent],index)=>{
     const bin=document.createElement('div');
     bin.className='operator-traffic-bin';
@@ -6212,7 +7528,9 @@ function updateOperatorTraffic(pane,messages){
 }
 function updateOperatorStatuses(){
   if(selected!=='Operator Mode')return;
+  updateOperatorLayoutSummary();
   for(const pane of operatorPanels.values()){
+    if(pane.card.hidden)continue;
     updateOperatorName(pane);
     const {id}=pane.profile,connected=radioConnections.get(id),paused=radioPaused(id),reconnecting=reconnectingRadios.has(id);
     const checking=receivingRadios.has(id),working=operatorIsWorking(id);
@@ -6233,16 +7551,19 @@ function updateOperatorStatuses(){
     pane.receive.disabled=working||checking||paused;
     pane.import.disabled=working||paused;
     pane.advert.disabled=working||paused;
-    const selectedTarget=canSendTo(pane.conversation.value,pane.history,id);
+    const room=roomKeyForThread(pane.conversation.value);
+    const selectedTarget=Boolean(room)||canSendTo(pane.conversation.value,pane.history,id);
     const destinationsAvailable=pane.destination.options.length>1;
     const recipient=operatorRecipient(pane);
     pane.destination.closest('label').hidden=selectedTarget;
     pane.destination.disabled=paused||working||!destinationsAvailable;
     pane.sendHint.textContent=paused?'Connect this radio to send messages.':
-      !destinationsAvailable?'Import channels and contacts to add a destination.':
+      room?'':!destinationsAvailable?'Import channels and contacts to add a destination.':
       !recipient?'Choose a channel or contact under Send to.':'';
     pane.sendHint.hidden=!pane.sendHint.textContent;
+    pane.draft.disabled=Boolean(room)&&!canSendTo(recipient,pane.history,id);
     pane.scope.sync(id,recipient,pane.history);
+    pane.roomControls(id,pane.conversation.value);
     pane.syncEmojiPicker();
     pane.messageDraft.sync();
   }
@@ -6257,21 +7578,33 @@ function selectOperatorConversation(pane,thread,searchTarget=null){
   if(!thread)markMessagesRead(id);
   updateOperatorHistory(id);
 }
-function openOperatorSearchMatch(id,message){
+async function openOperatorSearchMatch(id,message){
   const pane=operatorPanels.get(id);
-  if(!pane)return;
+  if(!pane||pane.card.hidden){
+    if(!radioAvailable(id))return;
+    if(id!==activeRadio)await selectRadio(id);
+    if(selected!=='Operator Mode'||id!==activeRadio)return;
+    tab('Messages');
+    openChatSearchMatch(id,message);
+    return;
+  }
   selectOperatorConversation(pane,groupFor(message,inboxFor(id)),message);
   focusSearchTarget(pane.log);
 }
 function updateOperatorHistory(id){
   if(selected!=='Operator Mode')return;
   const pane=operatorPanels.get(id);
-  if(!pane)return;
+  if(!pane||pane.card.hidden){
+    refreshOperatorSearch();
+    return;
+  }
   const history=pane.history=inboxFor(id);
-  const threads=new Set(loadedChannelThreads(history));
-  for(const key of Object.keys(history.contacts))threads.add('contact:'+key);
+  const threads=new Set([...loadedChannelThreads(history),...roomThreads(history,id)]);
+  for(const key of Object.keys(history.contacts)){
+    if(!Object.hasOwn(history.rooms??{},key))threads.add('contact:'+key);
+  }
   for(const message of history.messages)threads.add(groupFor(message,history));
-  const groups=[['Channels','channel'],['Direct messages','contact'],['Removed channels','archive']].map(([label,kind])=>{
+  const groups=[['Channels','channel'],['Rooms','room'],['Direct messages','contact'],['Removed channels','archive']].map(([label,kind])=>{
     const entries=[...threads].filter(thread=>thread.startsWith(kind+':')).map(thread=>[thread,conversationLabel(thread,history)]);
     if(kind==='channel')entries.sort((a,b)=>Number(a[0].split(':')[1])-Number(b[0].split(':')[1]));
     else entries.sort((a,b)=>a[1].localeCompare(b[1]));
@@ -6282,7 +7615,8 @@ function updateOperatorHistory(id){
     const {thread,channelName}=pane.savedSelection;
     const priorDestination=pane.destination.value;
     setOperatorOptions(pane.conversation,groups,'All messages');
-    const destinations=groups.map(([label,entries])=>[label,entries.filter(([target])=>canSendTo(target,history,id))]);
+    const destinations=groups.filter(([label])=>label!=='Rooms').map(([label,entries])=>
+      [label,entries.filter(([target])=>canSendTo(target,history,id))]);
     setOperatorOptions(pane.destination,destinations,'Choose a channel or contact');
     if(canSendTo(priorDestination,history,id)&&operatorChannelName(priorDestination,history)===pane.destinationChannelName){
       pane.destination.value=priorDestination;
@@ -6292,8 +7626,7 @@ function updateOperatorHistory(id){
     pane.options=options;
   }
   const conversation=pane.conversation.value;
-  const matches=history.messages.filter(message=>!conversation||groupFor(message,history)===conversation)
-    .sort((a,b)=>a.time-b.time);
+  const matches=conversationMessages(history,conversation);
   pane.trafficMessages=matches;
   updateOperatorTraffic(pane,matches);
   const targetIndex=pane.searchTarget?matches.findIndex(message=>sameMessage(message,pane.searchTarget)):-1;
@@ -6394,6 +7727,7 @@ function createOperatorPanel(profile){
   </div>
   <div class="operator-readings" hidden></div>
   <label class="operator-picker">Conversation<select class="operator-conversation"></select></label>
+  <div class="operator-room-controls"></div>
   <div class="operator-traffic">
     <div class="operator-traffic-summary">
       <span>Last hour</span><span class="operator-traffic-rx"></span><span class="operator-traffic-tx"></span>
@@ -6430,6 +7764,7 @@ function createOperatorPanel(profile){
     connect:find('[data-action="connect"]'),disconnect:find('[data-action="disconnect"]'),
     receive:find('[data-action="receive"]'),import:find('[data-action="import"]'),advert:find('[data-action="advert"]')};
   const {id}=profile;
+  pane.roomControls=mountRoomControls(find('.operator-room-controls'),pane);
   pane.scope=channelScopeControls(find('.operator-scope'),()=>{
     pane.send.disabled=operatorIsWorking(id)||radioPaused(id)
       ||!canSendTo(operatorRecipient(pane),pane.history,id)||pane.scope.blocksSend();
@@ -6476,19 +7811,23 @@ function createOperatorPanel(profile){
     operatorAction(pane,'Sending…',async()=>{
       const warning=await sendRadioMessage(id,thread,text);
       if(pane.draft.value===draft)pane.draft.value='';
-      return ['Accepted by '+radioName(id)+'.',warning].filter(Boolean).join(' ');
+      return [roomKeyForThread(thread)?'Posted to the room.':'Accepted by '+radioName(id)+'.',warning].filter(Boolean).join(' ');
     });
   };
   return pane;
 }
 function renderOperatorMode(){
   const panels=$('operatorPanels');
+  const visible=new Set(visibleOperatorRadioIds());
   for(const [id,pane] of operatorPanels){
-    if(hasRadio(id))continue;
-    pane.card.remove();
-    operatorPanels.delete(id);
+    if(hasRadio(id))pane.card.hidden=!visible.has(id);
+    else{
+      pane.card.remove();
+      operatorPanels.delete(id);
+    }
   }
   for(const profile of profiles){
+    if(!visible.has(profile.id))continue;
     if(!operatorPanels.has(profile.id)){
       const pane=createOperatorPanel(profile);
       operatorPanels.set(profile.id,pane);
@@ -6501,11 +7840,13 @@ function renderOperatorMode(){
       status(profile.id).catch(()=>{});
     }
   }
+  updateOperatorLayoutSummary();
+  refreshOperatorSearch();
   checkInbox();
 }
 setInterval(()=>{
   if(selected!=='Operator Mode')return;
-  for(const pane of operatorPanels.values())updateOperatorTraffic(pane,pane.trafficMessages);
+  for(const pane of operatorPanels.values())if(!pane.card.hidden)updateOperatorTraffic(pane,pane.trafficMessages);
 },60_000);
 $('operatorMode').onclick=()=>{
   if(selected==='Operator Mode'){
@@ -6517,29 +7858,54 @@ $('operatorMode').onclick=()=>{
   tab('Operator Mode');
 };
 
-let discovered=[];
+let discovered=null;
+function renderDiscoveredRadios(){
+  const transport=$('radioTransport').value,usb=transport==='usb';
+  const devices=discovered?.devices.filter(device=>device.transport===transport)??[];
+  const prompt=!discovered?'Scan for devices':usb?'Choose a USB port':'Choose a Bluetooth radio';
+  $('foundRadios').replaceChildren(new Option(prompt,''),...devices.map(device=>{
+    const signal=!usb&&Number.isFinite(device.ble_rssi)?' · '+responseNumbers.format(device.ble_rssi)+' dBm':'';
+    return new Option((usb?'USB':'Bluetooth')+' · '+device.label+' · '+device.address+signal,device.address);
+  }));
+  if(!discovered)return;
+  const notes=[];
+  if(usb){
+    notes.push(devices.length?'Choose a USB port and check Firmware. USB names identify the board or adapter.':
+      'No USB ports detected. Check the data cable or enter a serial port manually.');
+  }else{
+    if(discovered.bluetooth_error)notes.push('The Bluetooth search failed: '+discovered.bluetooth_error);
+    else if(!devices.length)notes.push('No Bluetooth radios detected. You can enter a Bluetooth address manually.');
+    if(discovered.devices.some(device=>device.transport==='usb'))notes.push('For wired radios, change Connection to USB serial.');
+  }
+  $('discoveryNotice').textContent=notes.join(' ');
+}
+function clearDetectedRadio(){
+  const choice=$('foundRadios').value;
+  if(!choice)return;
+  const previous=discovered?.devices.find(device=>device.address===choice);
+  if($('radioLabel').value===previous?.label.slice(0,40))$('radioLabel').value='';
+  if($('radioAddress').value===choice)$('radioAddress').value='';
+}
+$('radioTransport').onchange=()=>{
+  clearDetectedRadio();
+  renderDiscoveredRadios();
+};
 $('discoverRadios').onclick=async()=>{
   $('discoverRadios').disabled=true;
-  $('notice').textContent='Looking for radios…';
+  clearDetectedRadio();
+  discovered=null;
+  renderDiscoveredRadios();
+  $('discoveryNotice').textContent='Looking for radios…';
   try{
-    const found=await api('/api/discover');
-    discovered=found.devices;
-    $('foundRadios').replaceChildren(new Option('Choose a device',''),...discovered.map((device,index)=>{
-      const signal=device.transport==='ble'&&Number.isFinite(device.ble_rssi)?' · '+responseNumbers.format(device.ble_rssi)+' dBm':'';
-      return new Option(device.label+' · '+device.address+signal,index);
-    }));
-    const notes=[];
-    if(!discovered.length)notes.push('No devices detected. You can enter a serial port or Bluetooth address manually.');
-    if(found.bluetooth_error)notes.push('The Bluetooth search failed: '+found.bluetooth_error);
-    $('notice').textContent=notes.join(' ');
-  }catch(e){$('notice').textContent=e.message;}
+    discovered=await api('/api/discover');
+    renderDiscoveredRadios();
+  }catch(e){$('discoveryNotice').textContent=e.message;}
   finally{$('discoverRadios').disabled=false;}
 };
 $('foundRadios').onchange=()=>{
-  const d=discovered[$('foundRadios').value];
+  const d=discovered?.devices.find(device=>device.transport===$('radioTransport').value&&device.address===$('foundRadios').value);
   if(!d)return;
   $('radioLabel').value=d.label.slice(0,40);
-  $('radioTransport').value=d.transport;
   $('radioAddress').value=d.address;
   if(d.protocol)$('radioProtocol').value=d.protocol;
 };
@@ -6566,7 +7932,7 @@ function showNoRadio(){
   $('tabs').replaceChildren();
   $('protocol').textContent='';
   $('refresh').disabled=$('operatorMode').disabled=true;
-  for(const section of ['overview','nearbyNodes','channelManager','settingsWorkspace','radioReadingsPage','contactsWorkspace','radioActionsWorkspace','editableSettings','loraSettings','meshtasticDeviceSettings','currentRadioSettings','operator']){
+  for(const section of ['overview','nearbyNodes','trackingWorkspace','channelManager','settingsWorkspace','radioReadingsPage','contactsWorkspace','radioActionsWorkspace','editableSettings','loraSettings','meshtasticDeviceSettings','currentRadioSettings','operator']){
     $(section).hidden=true;
   }
   moveCommandTools('Overview');
@@ -6576,6 +7942,13 @@ function showNoRadio(){
   updateRadioTools();
   $('notice').className='muted';
   $('notice').textContent='Choose Add radio to get started.';
+  const tracking=document.createElement('button');
+  tracking.type='button';
+  tracking.textContent='Tracking';
+  tracking.setAttribute('aria-pressed','false');
+  tracking.onclick=()=>tab('Tracking');
+  $('tabs').append(tracking);
+  if(selected==='Tracking')tab('Tracking');
 }
 async function selectRadio(id){
   if(!radioAvailable(id))return;
@@ -6608,10 +7981,10 @@ async function selectRadio(id){
     $('tabs').replaceChildren();
     const commandGroups=new Set(commands.map(command=>command.group));
     commandGroups.delete(advancedCommandGroup);
-    for(const group of ['Overview','Messages','Channels','Nearby nodes',...commandGroups]){
+    for(const group of ['Overview','Messages','Channels','Nearby nodes','Tracking',...commandGroups]){
       const b=document.createElement('button');b.textContent=group;b.onclick=()=>tab(group);$('tabs').append(b);
     }
-    tab(['Operator Mode','Messages','Nearby nodes','Channels','Settings','Readings','Contacts','Radio actions'].includes(selected)?selected:'Overview');
+    tab(['Operator Mode','Messages','Nearby nodes','Tracking','Channels','Settings','Readings','Contacts','Radio actions'].includes(selected)?selected:'Overview');
     await status();
   }catch(e){$('notice').textContent=e.message;}
   finally{
@@ -6703,6 +8076,9 @@ $('radioForm').onsubmit=async e=>{
   else profiles.push({id,label});
   localStorage.setItem('radio.dashboard.profiles',JSON.stringify(profiles));
   $('radioForm').reset();
+  $('discoveryNotice').textContent='';
+  discovered=null;
+  renderDiscoveredRadios();
   setRadioFormOpen(false);
   populateRadios();
   $('radioPicker').value=id;
@@ -6711,7 +8087,8 @@ $('radioForm').onsubmit=async e=>{
 };
 function legacyDashboardState(client){
   const preferences={};
-  const keys=[operatorModePreference,overviewAllPreference,'radio.dashboard.selected',keepRadiosPreference,receiveBothPreference];
+  const keys=[operatorModePreference,operatorVisibleRadiosPreference,overviewAllPreference,
+    'radio.dashboard.selected',keepRadiosPreference,receiveBothPreference];
   for(const {id} of profiles){
     keys.push(operatorSelectionKey(id),'radio.dashboard.listen.'+id);
   }
@@ -6723,6 +8100,14 @@ function legacyDashboardState(client){
   return {op:'import',client,profiles,preferences,inboxes};
 }
 function applyDashboardState(state,initial=false){
+  const operatorChoice=state.preferences[operatorVisibleRadiosPreference];
+  const sharedOperatorRadios=readOperatorRadioPreference(operatorChoice);
+  const operatorSelectionChanged=sharedOperatorRadios!==null&&!operatorRadioSelectionPending&&
+    JSON.stringify(sharedOperatorRadios)!==JSON.stringify(operatorVisibleRadios);
+  if(operatorSelectionChanged){
+    operatorVisibleRadios=sharedOperatorRadios;
+    localStorage.setItem(operatorVisibleRadiosPreference,operatorChoice);
+  }
   const pendingImports=new Set(state.pending_channel_imports??[]);
   for(const id of pendingInitialChannelImports){
     if(pendingImports.has(id)||initialChannelImports.has(id))continue;
@@ -6738,7 +8123,7 @@ function applyDashboardState(state,initial=false){
     localStorage.setItem('radio.dashboard.profiles',JSON.stringify(profiles));
     for(const {id} of previousProfiles){
       if(hasRadio(id))continue;
-      for(const state of [inboxPollErrors,inboxChecks,overviewByRadio,radioConnections,bluetoothSignals,manuallyDisconnectedRadios,reconnectingRadios])state.delete(id);
+      for(const state of [inboxPollErrors,inboxChecks,overviewByRadio,radioConnections,roomSessions,bluetoothSignals,manuallyDisconnectedRadios,reconnectingRadios])state.delete(id);
       initialChannelAttempts.delete(id);
       initialChannelNotices.delete(id);
     }
@@ -6749,8 +8134,12 @@ function applyDashboardState(state,initial=false){
     const known=new Set(previous.messages.map(message=>message.id));
     const arrivals=initial?0:history.messages.filter(message=>!message.out&&!known.has(message.id)
       &&!(selected==='Messages'&&id===activeRadio)&&!operatorShowsMessage(id,message,history)).length;
-    const localOnly=previous.messages.filter(message=>message.localOnly);
-    const merged={...history,messages:[...history.messages,...localOnly],unread:(previous.unread||0)+arrivals};
+    const messages=history.messages.slice();
+    for(const message of previous.messages){
+      if(message.localOnly)insertJournalMessage(messages,message);
+    }
+    const merged={...history,rooms:{...previous.rooms,...history.rooms},
+      messages,unread:(previous.unread||0)+arrivals};
     saveInbox(id,merged);
     unreadByRadio.set(id,merged.unread);
     if(id===activeRadio)inbox=merged;
@@ -6777,11 +8166,420 @@ function applyDashboardState(state,initial=false){
   if(selected==='Messages')renderChat();
   if(selected==='Channels')readChannelLibrary();
   if(selected==='Operator Mode'){
-    if(profilesChanged)renderOperatorMode();
+    if(profilesChanged||operatorSelectionChanged)renderOperatorMode();
     else for(const id of updated)updateOperatorHistory(id);
   }
   updateRadioTools();
 }
+let trackingSnapshot={trackers:[],connected_receivers:[]},trackingSelected='';
+let trackingMap=null,trackingMapLayers=null,trackingTiles=null,trackingTileFailure=false;
+let trackingMapSignature='',trackingMapPlaced=false,trackingCenterRequested=false;
+let trackingRequest=0,trackingLoading=false,trackingMutating=false;
+let trackingCandidates=[],trackingDraft=null,trackingDialogBusy=false;
+const trackingRows=new Map();
+const trackingDialog=$('trackingDialog');
+
+function trackingId(protocol,nodeId){
+  if(typeof nodeId!=='string')return null;
+  if(protocol==='meshcore'&&/^[a-f0-9]{64}$/i.test(nodeId))return protocol+':'+nodeId.toLowerCase();
+  if(protocol==='meshtastic'&&/^![a-f0-9]{8}$/i.test(nodeId))return protocol+':'+nodeId.toLowerCase();
+  return null;
+}
+function trackingFreshness(tracker,now=Date.now()/1000){
+  const point=tracker.latest;
+  if(!point)return {label:'No position yet',tone:'neutral'};
+  if(point.source==='cached'||!Number.isFinite(point.timestamp))return {label:'Last known',tone:'neutral'};
+  if(now-point.timestamp>tracker.stale_minutes*60)return {label:'Overdue',tone:'warning'};
+  return {label:'Recent',tone:'good'};
+}
+function trackingTrailSegments(history,staleMinutes,reference){
+  const points=history.filter(point=>point.source!=='cached'&&Number.isFinite(point.timestamp)&&
+    Number.isFinite(point.lat)&&Number.isFinite(point.lon)).sort((a,b)=>a.timestamp-b.timestamp);
+  const segments=[];
+  let segment=[],previous=null,lon=reference;
+  for(const point of points){
+    if(previous!==null&&point.timestamp-previous>staleMinutes*60){
+      if(segment.length>1)segments.push(segment);
+      segment=[];
+      lon=reference;
+    }
+    lon=point.lon+360*Math.round((lon-point.lon)/360);
+    segment.push([point.lat,lon]);
+    previous=point.timestamp;
+  }
+  if(segment.length>1)segments.push(segment);
+  return segments;
+}
+function trackingFeedback(element,message,error=false){
+  const notice=$(element);
+  notice.className=error?'error':'muted';
+  if(notice.textContent!==message)notice.textContent=message;
+  notice.hidden=!message;
+}
+function trackingFirmware(tracker){
+  return tracker.protocol==='meshcore'?'MeshCore':'Meshtastic';
+}
+function trackingTime(timestamp){
+  return Number.isFinite(timestamp)&&timestamp>0?new Date(timestamp*1000).toLocaleString():'—';
+}
+function trackingPositionTime(point){
+  if(!point)return '—';
+  if(point.source==='cached'&&(!Number.isFinite(point.timestamp)||
+     (point.timestamp===point.received_at&&point.fix_time_known===false)))return 'Unknown · saved position';
+  if(!Number.isFinite(point.timestamp))return 'Unknown';
+  const suffix=point.source==='cached'?' · saved position':
+    point.source==='meshcore_advert'&&point.timestamp!==point.received_at?' · advert time':
+      point.fix_time_known===false?' · received time':'';
+  return trackingTime(point.timestamp)+suffix;
+}
+function selectedTracker(){
+  return trackingSnapshot.trackers.find(tracker=>tracker.id===trackingSelected);
+}
+function selectTracker(id){
+  if(trackingSelected!==id){
+    trackingSelected=id;
+    trackingCenterRequested=true;
+  }
+  renderTracking();
+}
+function renderTrackingList(){
+  const trackers=trackingSnapshot.trackers;
+  $('trackingEmpty').hidden=trackers.length>0;
+  for(const [id,row] of trackingRows){
+    if(trackers.some(tracker=>tracker.id===id))continue;
+    row.item.remove();
+    trackingRows.delete(id);
+  }
+  for(const tracker of trackers){
+    let row=trackingRows.get(tracker.id);
+    if(!row){
+      const item=document.createElement('li'),button=document.createElement('button'),name=document.createElement('strong'),
+        detail=document.createElement('small'),badge=document.createElement('span');
+      button.type='button';
+      button.onclick=()=>selectTracker(tracker.id);
+      badge.className='operations-reading tracking-state';
+      button.append(name,detail,badge);
+      item.append(button);
+      $('trackingList').append(item);
+      row={item,button,name,detail,badge};
+      trackingRows.set(tracker.id,row);
+    }
+    const state=trackingFreshness(tracker);
+    row.name.textContent=tracker.label;
+    row.detail.textContent=trackingFirmware(tracker)+' · '+trackingPositionTime(tracker.latest);
+    row.badge.textContent=state.label;
+    row.badge.dataset.tone=state.tone;
+    row.button.setAttribute('aria-pressed',String(tracker.id===trackingSelected));
+  }
+}
+function renderTrackingDetails(tracker){
+  $('trackingDetails').hidden=$('trackingActions').hidden=!tracker;
+  if(!tracker)return;
+  const details=$('trackingDetails'),point=tracker.latest;
+  const descriptor={meshcore_advert:'Last advertised location',meshtastic_position:'Position packet',cached:'Saved by receiver'};
+  const fields={
+    'Node ID':tracker.node_id,
+    'Last position':trackingPositionTime(point),
+    'Last heard':trackingTime(tracker.last_heard),
+    'Location source':descriptor[point?.source]??'—',
+    'Receivers':point?.receivers?.length?point.receivers.map(id=>radioName(id)).join(', '):'—'
+  };
+  if(point&&Number.isFinite(point.lat)&&Number.isFinite(point.lon)){
+    // Match the coordinate display to the uncertainty included by the source.
+    const digits=point.accuracy_m?Math.max(0,Math.min(5,Math.floor(Math.log10(111320/point.accuracy_m)))):5;
+    fields.Coordinates=point.lat.toFixed(digits)+', '+point.lon.toFixed(digits);
+  }
+  if(point?.accuracy_m)fields['Approximate area']='Within about '+mapDistance(point.accuracy_m);
+  if(Number.isFinite(point?.altitude_m))fields.Altitude=Math.round(point.altitude_m)+' m';
+  if(Number.isFinite(point?.speed_mps))fields.Speed=(point.speed_mps*3.6).toFixed(1)+' km/h';
+  if(Number.isFinite(tracker.battery_percent)){
+    const time=Number.isFinite(tracker.battery_at)?' · '+trackingTime(tracker.battery_at):'';
+    fields.Battery=Math.round(tracker.battery_percent)+'%'+time;
+  }
+  details.replaceChildren(...Object.entries(fields).map(([label,value])=>{
+    const field=document.createElement('div'),term=document.createElement('dt'),description=document.createElement('dd');
+    term.textContent=label;
+    description.textContent=value;
+    field.append(term,description);
+    return field;
+  }));
+}
+function createTrackingMap(){
+  if(typeof L==='undefined')return;
+  trackingMap=L.map('trackingMap',{scrollWheelZoom:false,worldCopyJump:true}).setView([20,0],2);
+  trackingMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
+  L.control.scale({imperial:false}).addTo(trackingMap);
+  trackingMapLayers=L.layerGroup().addTo(trackingMap);
+  new ResizeObserver(()=>trackingMap.invalidateSize({pan:false})).observe($('trackingMap'));
+}
+function updateTrackingTiles(hasLocation){
+  if(!trackingMap)return;
+  if(!$('trackingStreet').checked||!hasLocation||trackingTileFailure){
+    trackingTiles?.remove();
+    trackingTiles=null;
+    return;
+  }
+  if(trackingTiles)return;
+  let loaded=false;
+  trackingTiles=L.tileLayer(streetTileUrl,{maxZoom:19,referrerPolicy:tileReferrer,attribution:streetAttribution})
+    .on('tileload',()=>{loaded=true;})
+    .on('tileerror',()=>{
+      if(loaded||trackingTileFailure)return;
+      trackingTileFailure=true;
+      updateTrackingTiles(true);
+      drawTrackingMap(selectedTracker());
+    }).addTo(trackingMap);
+}
+function drawTrackingMap(tracker){
+  const note=$('trackingMapNote');
+  if(!trackingMap){
+    note.textContent='The map library could not load. Tracker details are available below.';
+    return;
+  }
+  const positions=trackingSnapshot.trackers.filter(item=>Number.isFinite(item.latest?.lat)&&Number.isFinite(item.latest?.lon));
+  $('trackingFit').disabled=!positions.length;
+  const history=tracker?.history??[];
+  const signature=JSON.stringify([trackingSelected,positions.map(item=>[
+    item.id,item.label,item.latest.lat,item.latest.lon,item.latest.accuracy_m,trackingFreshness(item).tone
+  ]),history.map(point=>[point.report_id,point.timestamp,point.lat,point.lon]),tracker?.stale_minutes]);
+  const changed=signature!==trackingMapSignature;
+  if(changed){
+    const focused=trackingMap.getContainer().contains(document.activeElement)?document.activeElement.dataset.trackerId:null;
+    trackingMapSignature=signature;
+    trackingMapLayers.clearLayers();
+    const ref=tracker?.latest?.lon??positions[0]?.latest.lon??0;
+    for(const segment of trackingTrailSegments(history,tracker?.stale_minutes??15,ref)){
+      L.polyline(segment,{weight:4,color:'#69dbdf',opacity:.9}).addTo(trackingMapLayers);
+    }
+    for(const item of positions){
+      const point=item.latest,tone=trackingFreshness(item).tone;
+      const latlng=[point.lat,point.lon+360*Math.round((ref-point.lon)/360)];
+      const isSelected=item.id===trackingSelected;
+      const icon=nodeMapIcon('tracking-pin '+tone+(isSelected?' selected':''),24);
+      if(point.accuracy_m)L.circle(latlng,{radius:point.accuracy_m,color:'#81cadc',weight:2,fillOpacity:.14}).addTo(trackingMapLayers);
+      const label='Select '+item.label;
+      const marker=L.marker(latlng,{icon,title:label,alt:label,zIndexOffset:isSelected?1000:0})
+        .on('click',()=>selectTracker(item.id)).addTo(trackingMapLayers);
+      const element=marker.getElement();
+      element.dataset.trackerId=item.id;
+      if(focused===item.id)element.focus({preventScroll:true});
+    }
+  }
+  const point=tracker?.latest??(!trackingMapPlaced?positions[0]?.latest:null);
+  if(Number.isFinite(point?.lat)&&Number.isFinite(point?.lon)&&
+     (!trackingMapPlaced||trackingCenterRequested||($('trackingFollow').checked&&changed))){
+    const zoom=trackingMapPlaced?trackingMap.getZoom():point.accuracy_m>500?11:14;
+    trackingMap.setView([point.lat,point.lon],zoom,{animate:false});
+    trackingMapPlaced=true;
+  }
+  trackingCenterRequested=false;
+  updateTrackingTiles(positions.length>0);
+  const mapMessage=trackingTileFailure&&$('trackingStreet').checked?'Street map unavailable. Points and trails are still shown.':
+    !positions.length?'Waiting for a position report from a tracked device.':
+      tracker&&!tracker.latest?'Waiting for a position report from this tracker.':
+      history.length<2?'A trail needs at least two position reports within the selected time range.':
+        'Trail gaps mark times when no position was received.';
+  const streetHint=positions.length&&!$('trackingStreet').checked?' Turn on Street map for roads and place names.':'';
+  note.textContent=mapMessage+(tracker?.history_truncated?' Showing the newest points in this time range.':'')+streetHint;
+}
+function renderTracking(){
+  if(!selectedTracker())trackingSelected=trackingSnapshot.trackers[0]?.id??'';
+  const count=trackingSnapshot.connected_receivers.length;
+  $('trackingReceivers').textContent=count===0?'No receivers connected':count+' '+(count===1?'receiver':'receivers')+' connected';
+  const tracker=selectedTracker();
+  renderTrackingList();
+  renderTrackingDetails(tracker);
+  drawTrackingMap(tracker);
+}
+async function refreshTracking(refresh=false){
+  if(selected!=='Tracking'||!$('authPanel').hidden||trackingMutating||(trackingLoading&&!refresh))return;
+  const request=++trackingRequest;
+  const hours=$('trackingRange').value;
+  trackingLoading=true;
+  try{
+    const snapshot=await api('/api/tracking?hours='+hours,undefined,null);
+    if(request!==trackingRequest)return;
+    trackingSnapshot=snapshot;
+    if(selected==='Tracking'){
+      renderTracking();
+      if(!trackingMutating&&$('trackingStatus').classList.contains('error'))trackingFeedback('trackingStatus','');
+    }
+  }catch(error){
+    if(request===trackingRequest&&selected==='Tracking'&&!trackingSnapshot.trackers.length){
+      trackingFeedback('trackingStatus','Could not load trackers. '+error.message,true);
+    }
+  }finally{
+    if(request===trackingRequest)trackingLoading=false;
+  }
+}
+function openTrackingPage(){
+  if(!trackingMap)createTrackingMap();
+  else trackingMap.invalidateSize({pan:false});
+  renderTracking();
+  refreshTracking(true);
+}
+function trackingNearbyButton(node,core){
+  const protocol=core?'meshcore':'meshtastic';
+  const nodeId=(core?node.details?.public_key:null)||node.id;
+  const id=trackingId(protocol,nodeId);
+  if(!id)return null;
+  const receiver=activeRadio,button=document.createElement('button');
+  button.type='button';
+  button.textContent='Track node';
+  button.setAttribute('aria-haspopup','dialog');
+  button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const snapshot=await api('/api/tracking?hours='+$('trackingRange').value,undefined,null);
+      if(snapshot.trackers.some(tracker=>tracker.id===id)){
+        trackingSnapshot=snapshot;
+        trackingSelected=id;
+        trackingCenterRequested=true;
+        tab('Tracking');
+      }else openTrackingDialog({id,protocol,node_id:nodeId,label:node.name||nodeId},receiver);
+    }catch(error){
+      $('notice').className='error';
+      $('notice').textContent='Could not open tracking. '+error.message;
+    }finally{button.disabled=false;}
+  };
+  return button;
+}
+function showTrackingCandidates(){
+  const query=$('trackingSearch').value.trim().toLowerCase();
+  const select=$('trackingCandidate'),previous=select.value;
+  const matches=trackingCandidates.filter(item=>[item.label,item.node_id].some(value=>value?.toLowerCase().includes(query)));
+  const prompt=matches.length?'Choose a known node':trackingCandidates.length?'No matching nodes':'Read known nodes first';
+  select.replaceChildren(new Option(prompt,''),...matches.map(item=>new Option(item.label+' · '+item.node_id,item.id)));
+  if(matches.some(item=>item.id===previous))select.value=previous;
+  $('trackingSave').disabled=!trackingDraft&&!select.value;
+}
+function openTrackingDialog(tracker=null,receiver='',editing=false){
+  if(trackingDialog.open)return;
+  trackingDraft=tracker?{tracker,receiver}:null;
+  trackingCandidates=[];
+  $('trackingForm').reset();
+  $('trackingDiscovery').hidden=Boolean(tracker);
+  $('trackingDialogNode').hidden=!tracker;
+  $('trackingDialogNode').textContent=tracker?trackingFirmware(tracker)+' · '+tracker.node_id:'';
+  $('trackingDialogTitle').textContent=editing?'Tracker settings':'Add tracker';
+  $('trackingSave').textContent=editing?'Save settings':'Add tracker';
+  $('trackingLabel').value=tracker?.label?.slice(0,80)??'';
+  $('trackingStale').value=tracker?.stale_minutes??15;
+  $('trackingRetention').value=tracker?.retention_days??7;
+  const radio=$('trackingRadio'),ids=trackingSnapshot.connected_receivers;
+  radio.replaceChildren(...(profiles.length?profiles.map(({id})=>new Option(radioName(id),id)):
+    [new Option('No receivers saved','')]));
+  radio.value=ids.includes(activeRadio)?activeRadio:ids[0]||activeRadio||profiles[0]?.id||'';
+  $('trackingDiscover').disabled=!radio.value;
+  showTrackingCandidates();
+  trackingFeedback('trackingDialogStatus','');
+  trackingDialog.showModal();
+  if(tracker)$('trackingLabel').focus();
+}
+async function discoverTrackingCandidates(){
+  const radio=$('trackingRadio').value;
+  if(!radio||trackingDialogBusy)return;
+  trackingDialogBusy=true;
+  const button=$('trackingDiscover'),picker=$('trackingRadio');
+  button.disabled=picker.disabled=true;
+  trackingFeedback('trackingDialogStatus','Reading the receiver’s known nodes…');
+  try{
+    const result=await api('/api/tracking',{op:'discover',radio},null);
+    const watched=new Set(trackingSnapshot.trackers.map(tracker=>tracker.id));
+    trackingCandidates=result.candidates.filter(candidate=>!watched.has(candidate.id));
+    showTrackingCandidates();
+    trackingFeedback('trackingDialogStatus',trackingCandidates.length?'Choose a node to track.':
+      result.candidates.length?'All known nodes on this receiver are already tracked.':'The receiver has no known nodes.');
+  }catch(error){
+    trackingFeedback('trackingDialogStatus',error.message,true);
+  }finally{
+    button.disabled=picker.disabled=false;
+    trackingDialogBusy=false;
+  }
+}
+async function saveTrackingForm(event){
+  event.preventDefault();
+  if(trackingDialogBusy||trackingMutating)return;
+  const tracker=trackingDraft?.tracker??trackingCandidates.find(item=>item.id===$('trackingCandidate').value);
+  if(!tracker)return;
+  const receiver=trackingDraft?trackingDraft.receiver:$('trackingRadio').value;
+  const changes={op:'save',id:tracker.id,label:$('trackingLabel').value.trim(),
+    stale_minutes:Number($('trackingStale').value),retention_days:Number($('trackingRetention').value)};
+  if(receiver)changes.radio=receiver;
+  trackingDialogBusy=trackingMutating=true;
+  $('trackingSave').disabled=true;
+  try{
+    await api('/api/tracking',changes,null);
+    trackingDialog.close();
+    trackingFeedback('trackingStatus','Tracker saved.');
+  }catch(error){
+    trackingFeedback('trackingDialogStatus',error.message,true);
+    return;
+  }finally{
+    $('trackingSave').disabled=false;
+    trackingDialogBusy=trackingMutating=false;
+  }
+  if(selected!=='Tracking')tab('Tracking');
+  trackingSelected=tracker.id;
+  trackingCenterRequested=true;
+  refreshTracking(true);
+}
+async function changeTrackingHistory(op){
+  const tracker=selectedTracker();
+  if(!tracker||trackingMutating)return;
+  const verb=op==='clear'?'Clear all saved positions for ':'Stop tracking and delete saved positions for ';
+  if(!window.confirm(verb+tracker.label+'?'))return;
+  trackingMutating=true;
+  try{
+    await api('/api/tracking',{op,id:tracker.id,confirm:true},null);
+    trackingFeedback('trackingStatus',op==='clear'?'History cleared.':'Tracker removed.');
+  }catch(error){
+    trackingFeedback('trackingStatus',error.message,true);
+    return;
+  }finally{trackingMutating=false;}
+  if(op==='remove')$('trackingAdd').focus();
+  refreshTracking(true);
+}
+$('trackingAdd').onclick=()=>openTrackingDialog();
+$('trackingEdit').onclick=()=>{if(selectedTracker())openTrackingDialog(selectedTracker(),'',true);};
+$('trackingClear').onclick=()=>changeTrackingHistory('clear');
+$('trackingRemove').onclick=()=>changeTrackingHistory('remove');
+$('trackingCancel').onclick=()=>{if(!trackingDialogBusy)trackingDialog.close();};
+trackingDialog.addEventListener('cancel',event=>{if(trackingDialogBusy)event.preventDefault();});
+$('trackingDiscover').onclick=discoverTrackingCandidates;
+$('trackingForm').onsubmit=saveTrackingForm;
+$('trackingRadio').onchange=()=>{
+  trackingCandidates=[];
+  $('trackingSearch').value='';
+  $('trackingLabel').value='';
+  showTrackingCandidates();
+  trackingFeedback('trackingDialogStatus','');
+};
+$('trackingSearch').oninput=showTrackingCandidates;
+$('trackingCandidate').onchange=()=>{
+  $('trackingLabel').value=trackingCandidates.find(item=>item.id===$('trackingCandidate').value)?.label?.slice(0,80)??'';
+  $('trackingSave').disabled=!$('trackingCandidate').value;
+};
+$('trackingRange').onchange=()=>refreshTracking(true);
+$('trackingFit').onclick=()=>{
+  const points=trackingSnapshot.trackers.map(tracker=>tracker.latest)
+    .filter(point=>Number.isFinite(point?.lat)&&Number.isFinite(point?.lon));
+  if(!trackingMap||!points.length)return;
+  $('trackingFollow').checked=false;
+  const ref=selectedTracker()?.latest?.lon??points[0].lon;
+  const bounds=L.latLngBounds(points.map(point=>[point.lat,point.lon+360*Math.round((ref-point.lon)/360)]));
+  trackingMap.fitBounds(bounds,{padding:[30,30],maxZoom:14,animate:false});
+};
+$('trackingFollow').onchange=()=>{
+  trackingCenterRequested=$('trackingFollow').checked;
+  drawTrackingMap(selectedTracker());
+};
+$('trackingStreet').onchange=()=>{
+  if($('trackingStreet').checked)trackingTileFailure=false;
+  drawTrackingMap(selectedTracker());
+};
+setInterval(refreshTracking,5000);
+
 function sharedDashboardBusy(){
   return busy||chatBusy||Boolean(removingRadio)||Boolean(libraryTaskRadio)||Boolean(pendingChannelChange)||operatorTasks.size>0||receivingRadios.size>0;
 }
@@ -6816,6 +8614,7 @@ async function startDashboard(){
 startDashboard();
 setInterval(refreshSharedDashboard,3000);
 setInterval(refreshRadioStatuses,5000);
+setInterval(refreshRadioDiagnostics,5000);
 setInterval(refreshOperationsEvents,15000);
 setInterval(refreshOverview,30000);
 </script></html>

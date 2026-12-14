@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import closing
 import json
 import math
+import re
 import sqlite3
 import time
 from uuid import uuid4
@@ -15,10 +16,61 @@ CONNECTION_HISTORY_RETENTION = 1000
 CONNECTION_HISTORY_LIMIT = 200
 TELEMETRY_BUCKET_MS = 30_000
 TELEMETRY_RETENTION_MINUTES = 24 * 60
+TRACKER_ID = re.compile(r"(?:meshcore:[a-f0-9]{64}|meshtastic:![a-f0-9]{8})", re.ASCII | re.IGNORECASE)
+TRACKER_SOURCES = {"meshcore": "meshcore_advert", "meshtastic": "meshtastic_position"}
+TRACKING_HISTORY_LIMIT = 3000
+DAY_SECONDS = 86_400
 
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def tracking_id(value):
+    if not isinstance(value, str) or TRACKER_ID.fullmatch(value) is None:
+        raise ValueError("Choose a MeshCore or Meshtastic tracker with a valid node ID.")
+    return value.lower()
+
+
+def tracking_number(value, low, high):
+    return type(value) in (int, float) and low <= value <= high
+
+
+def tracking_time(value):
+    if not tracking_number(value, 1, 8_640_000_000_000):
+        raise ValueError("Tracking reports require a valid timestamp.")
+    return value
+
+
+def tracking_point(tracker_id, point, receiver):
+    if not isinstance(point, dict):
+        raise ValueError("Tracking reports require a position.")
+    lat, lon = point.get("lat"), point.get("lon")
+    if not tracking_number(lat, -90, 90) or not tracking_number(lon, -180, 180) or (lat, lon) == (0, 0):
+        raise ValueError("Tracking reports require valid latitude and longitude.")
+    protocol, _ = tracker_id.split(":", 1)
+    source, report_id = point.get("source"), point.get("report_id")
+    if source not in ("cached", TRACKER_SOURCES[protocol]):
+        raise ValueError("The position source does not match the tracker firmware.")
+    if not isinstance(report_id, str) or not report_id or len(report_id) > 256:
+        raise ValueError("Tracking reports require a valid report ID.")
+    if not isinstance(receiver, str) or not receiver or len(receiver) > 256:
+        raise ValueError("Tracking reports require a receiving radio.")
+    data = {
+        "report_id": report_id, "lat": lat, "lon": lon, "source": source,
+        "timestamp": tracking_time(point.get("timestamp")),
+        "received_at": tracking_time(point.get("received_at")),
+        "receivers": [receiver],
+    }
+    for field, low, high in (
+        ("accuracy_m", 0, 40_100_000), ("altitude_m", -100_000, 1_000_000), ("speed_mps", 0, 10_000),
+    ):
+        value = point.get(field)
+        if tracking_number(value, low, high):
+            data[field] = value
+    if type(point.get("fix_time_known")) is bool:
+        data["fix_time_known"] = point["fix_time_known"]
+    return data
 
 
 def inbox_for(state, radio):
@@ -29,7 +81,7 @@ def inbox_for(state, radio):
 
 def message_signature(message):
     return (message.get("channel"), message.get("peer"), message.get("text"),
-            message.get("time"), bool(message.get("out")))
+            message.get("time"), bool(message.get("out")), message.get("room"), message.get("roomAuthor"))
 
 
 def overview_metrics(radio, result):
@@ -82,6 +134,7 @@ class DashboardStore:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        self._tracking_purge_at = 0
         initial = {"profiles": {}, "preferences": {}, "inboxes": {}, "migrations": []}
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS dashboard (revision INTEGER NOT NULL, value TEXT NOT NULL)")
@@ -103,6 +156,22 @@ class DashboardStore:
                 PRIMARY KEY (radio, bucket)
             ) WITHOUT ROWID""")
             db.execute("CREATE INDEX IF NOT EXISTS radio_telemetry_time ON radio_telemetry (time)")
+            db.execute("""CREATE TABLE IF NOT EXISTS watched_trackers (
+                id TEXT PRIMARY KEY, label TEXT NOT NULL, stale_minutes INTEGER NOT NULL,
+                retention_days INTEGER NOT NULL, last_heard REAL, battery_percent INTEGER, battery_at REAL
+            ) WITHOUT ROWID""")
+            tracker_columns = {entry[1] for entry in db.execute("PRAGMA table_info(watched_trackers)")}
+            if "battery_percent" not in tracker_columns:
+                db.execute("ALTER TABLE watched_trackers ADD COLUMN battery_percent INTEGER")
+            if "battery_at" not in tracker_columns:
+                db.execute("ALTER TABLE watched_trackers ADD COLUMN battery_at REAL")
+            db.execute("""CREATE TABLE IF NOT EXISTS tracking_positions (
+                tracker_id TEXT NOT NULL, report_id TEXT NOT NULL, timestamp REAL NOT NULL,
+                received_at REAL NOT NULL, source TEXT NOT NULL, point TEXT NOT NULL,
+                PRIMARY KEY (tracker_id, report_id)
+            ) WITHOUT ROWID""")
+            db.execute("""CREATE INDEX IF NOT EXISTS tracking_positions_time
+                ON tracking_positions (tracker_id, timestamp DESC, received_at DESC, report_id DESC)""")
 
     def backup(self, destination):
         with closing(sqlite3.connect(self.path)) as db, closing(sqlite3.connect(destination)) as copy:
@@ -249,6 +318,134 @@ class DashboardStore:
                 WHERE radio=? AND bucket BETWEEN ? AND ? AND time BETWEEN ? AND ? ORDER BY bucket""",
                 (radio, start // TELEMETRY_BUCKET_MS, end // TELEMETRY_BUCKET_MS, start, end))
             return [{"time": stamp, **json.loads(data)} for stamp, data in rows]
+
+    def save_tracker(self, tracker_id, label, stale_minutes=15, retention_days=7):
+        tracker_id = tracking_id(tracker_id)
+        if not isinstance(label, str) or not label.strip() or len(label.strip()) > 120:
+            raise ValueError("Enter a tracker name up to 120 characters.")
+        if type(stale_minutes) is not int or not 1 <= stale_minutes <= 10_080:
+            raise ValueError("Choose an update threshold from 1 to 10080 minutes.")
+        if type(retention_days) is not int or not 1 <= retention_days <= 30:
+            raise ValueError("Choose a history retention period from 1 to 30 days.")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("""INSERT INTO watched_trackers (id, label, stale_minutes, retention_days)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (id) DO UPDATE SET label=excluded.label, stale_minutes=excluded.stale_minutes,
+                    retention_days=excluded.retention_days""", (tracker_id, label.strip(), stale_minutes, retention_days))
+            self._prune_tracker(db, tracker_id, time.time() - retention_days * DAY_SECONDS)
+        return tracker_id
+
+    def remove_tracker(self, tracker_id):
+        tracker_id = tracking_id(tracker_id)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM tracking_positions WHERE tracker_id=?", (tracker_id,))
+            db.execute("DELETE FROM watched_trackers WHERE id=?", (tracker_id,))
+
+    def clear_tracker_history(self, tracker_id):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM tracking_positions WHERE tracker_id=?", (tracking_id(tracker_id),))
+
+    def tracking_ids(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            return tuple(row[0] for row in db.execute("SELECT id FROM watched_trackers ORDER BY id"))
+
+    def is_tracking(self, tracker_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute("SELECT 1 FROM watched_trackers WHERE id=?", (tracking_id(tracker_id),)).fetchone() is not None
+
+    @staticmethod
+    def _record_tracker_heard(db, tracker_id, received_at):
+        return bool(db.execute("""UPDATE watched_trackers SET last_heard=?
+            WHERE id=? AND (last_heard IS NULL OR last_heard < ?)""",
+            (received_at, tracker_id, received_at)).rowcount)
+
+    def record_tracker_heard(self, tracker_id, received_at, *, battery_percent=None):
+        tracker_id = tracking_id(tracker_id)
+        received_at = tracking_time(received_at)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            changed = self._record_tracker_heard(db, tracker_id, received_at)
+            if type(battery_percent) is int and 0 <= battery_percent <= 100:
+                changed |= bool(db.execute("""UPDATE watched_trackers SET battery_percent=?, battery_at=?
+                    WHERE id=? AND (battery_at IS NULL OR battery_at < ?)""",
+                    (battery_percent, received_at, tracker_id, received_at)).rowcount)
+            return changed
+
+    @staticmethod
+    def _prune_tracker(db, tracker_id, cutoff):
+        # One last-known pin is useful even after the rest of the trail expires.
+        db.execute("""DELETE FROM tracking_positions WHERE tracker_id=? AND timestamp < ?
+            AND report_id <> (SELECT report_id FROM tracking_positions WHERE tracker_id=?
+                ORDER BY timestamp DESC, received_at DESC, report_id DESC LIMIT 1)""",
+            (tracker_id, cutoff, tracker_id))
+
+    def record_tracker_position(self, tracker_id, point, receiver):
+        tracker_id = tracking_id(tracker_id)
+        point = tracking_point(tracker_id, point, receiver)
+        report_id, source = point["report_id"], point["source"]
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            tracker = db.execute("SELECT retention_days FROM watched_trackers WHERE id=?", (tracker_id,)).fetchone()
+            if tracker is None:
+                return False
+            if source != "cached":
+                self._record_tracker_heard(db, tracker_id, point["received_at"])
+                db.execute("DELETE FROM tracking_positions WHERE tracker_id=? AND source='cached'", (tracker_id,))
+            prior = db.execute("SELECT point FROM tracking_positions WHERE tracker_id=? AND report_id=?",
+                               (tracker_id, report_id)).fetchone()
+            if prior is not None:
+                saved = json.loads(prior[0])
+                if receiver in saved["receivers"]:
+                    return False
+                saved["receivers"] = sorted([*saved["receivers"], receiver])
+                db.execute("UPDATE tracking_positions SET point=? WHERE tracker_id=? AND report_id=?",
+                           (encode(saved), tracker_id, report_id))
+                return True
+            if source == "cached" and db.execute(
+                "SELECT 1 FROM tracking_positions WHERE tracker_id=? LIMIT 1", (tracker_id,)
+            ).fetchone():
+                return False
+            db.execute("""INSERT INTO tracking_positions (tracker_id, report_id, timestamp, received_at, source, point)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                (tracker_id, report_id, point["timestamp"], point["received_at"], source, encode(point)))
+            self._prune_tracker(db, tracker_id, time.time() - tracker[0] * DAY_SECONDS)
+            return True
+
+    def tracking_snapshot(self, hours=24):
+        if type(hours) is not int or not 1 <= hours <= 720:
+            raise ValueError("Choose a tracker history window from 1 to 720 hours.")
+        now = time.time()
+        if now >= self._tracking_purge_at:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                for tracker_id, days in db.execute("SELECT id, retention_days FROM watched_trackers").fetchall():
+                    self._prune_tracker(db, tracker_id, now - days * DAY_SECONDS)
+            self._tracking_purge_at = now + 3600
+        trackers = []
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("BEGIN")
+            for tracker_id, label, stale_minutes, days, heard, battery, battery_at in db.execute("""SELECT
+                id, label, stale_minutes, retention_days, last_heard, battery_percent, battery_at
+                FROM watched_trackers ORDER BY label COLLATE NOCASE, id
+            """):
+                protocol, node_id = tracker_id.split(":", 1)
+                latest = db.execute("""SELECT point FROM tracking_positions WHERE tracker_id=?
+                    ORDER BY timestamp DESC, received_at DESC, report_id DESC LIMIT 1""", (tracker_id,)).fetchone()
+                points = db.execute("""SELECT point FROM tracking_positions
+                    WHERE tracker_id=? AND timestamp >= ? AND source <> 'cached'
+                    ORDER BY timestamp DESC, received_at DESC, report_id DESC LIMIT ?""",
+                    (tracker_id, now - min(hours * 3600, days * DAY_SECONDS), TRACKING_HISTORY_LIMIT + 1)).fetchall()
+                view = {
+                    "id": tracker_id, "protocol": protocol, "node_id": node_id, "label": label,
+                    "stale_minutes": stale_minutes, "retention_days": days, "last_heard": heard,
+                    "latest": json.loads(latest[0]) if latest else None,
+                    "history": [json.loads(row[0]) for row in reversed(points[:TRACKING_HISTORY_LIMIT])],
+                }
+                if len(points) > TRACKING_HISTORY_LIMIT:
+                    view["history_truncated"] = True
+                if battery is not None:
+                    view.update(battery_percent=battery, battery_at=battery_at)
+                trackers.append(view)
+        return {"trackers": trackers}
 
     def remove_profile(self, radio):
         """Remove the profile while keeping its inbox and saved channel data."""
@@ -433,19 +630,27 @@ class DashboardStore:
             self._record_telemetry(radio, readings)
         data = result.get("data") or {}
         event = result.get("event")
+        room_post = action == "room_send" and event == "room_posted"
+        room_join = action == "room_join" and event == "room_joined"
+        room_message = action == "get_msg" and event == "contact_message" and data.get("room_key")
+        room_key = data.get("room_key") if room_post or room_join or room_message else None
         if action == "get_msg" and event in {"channel_message", "contact_message"}:
             timestamp = data.get("sender_timestamp")
             record = {
                 "channel": data.get("channel_idx"), "peer": data.get("pubkey_prefix"),
-                "text": data.get("text") or "", "time": timestamp * 1000 if timestamp else int(time.time() * 1000),
+                "text": data.get("text") or "",
+                "time": timestamp * 1000 if type(timestamp) in (int, float) and 0 < timestamp <= 8_640_000_000_000 else None,
                 "hops": data.get("hops"), "directRoute": data.get("directRoute")
             }
+            if room_message:
+                record.update(room=room_key, roomAuthor=data.get("room_author"), peer=None)
+        elif room_post:
+            record = {"room": room_key, "text": args["msg"], "out": True}
         elif (action == "send_msg" and event == "message_sent") or (action == "send_chan_msg" and event == "command_ok"):
             destination = args.get("dst")
             if isinstance(destination, dict):
                 destination = destination.get("public_key")
-            record = {"channel": args.get("chan"), "peer": destination, "text": args["msg"],
-                      "time": int(time.time() * 1000), "out": True}
+            record = {"channel": args.get("chan"), "peer": destination, "text": args["msg"], "out": True}
         else:
             record = None
 
@@ -465,19 +670,41 @@ class DashboardStore:
             action in {"set_channel", "remove_channel"} and event == "command_ok")
         contacts_update = action == "get_contacts" and event == "contacts"
         contact_import = action == "import_meshcore_contact" and event == "meshcore_contact"
-        if record is None and not slot_update and not contacts_update and not contact_import and capacity is None and not names:
+        if record is None and not room_join and not slot_update and not contacts_update and not contact_import and capacity is None and not names:
             return result
         retired = {}
 
         def save(state):
             history = inbox_for(state, radio)
-            if record is not None:
-                record["id"] = uuid4().hex
-                history["messages"].append(record)
+            saved = record
+            if saved is not None:
+                # Record local time in the append transaction. Keep the reported time for display.
+                saved["loggedAt"] = time.time_ns() // 1_000_000
+                saved.setdefault("time", saved["loggedAt"])
+            if room_message:
+                # Joining again can replay posts already journaled by this companion radio.
+                signature = message_signature(record)
+                if any(message.get("room") == room_key and message_signature(message) == signature
+                       for message in reversed(history["messages"])):
+                    saved = None
+            if saved is not None:
+                saved["id"] = uuid4().hex
+                history["messages"].append(saved)
+            if room_key:
+                rooms = history.setdefault("rooms", {})
+                if name := data.get("room_name"):
+                    rooms[room_key] = name
+                else:
+                    rooms.setdefault(room_key, room_key[:12])
             if contacts_update:
                 history["contacts"] = {
                     key: entry.get("adv_name") or key[:12] for key, entry in data.items()
                 }
+                if radio.startswith("meshcore:"):
+                    rooms = {key.lower(): entry.get("adv_name") or key[:12]
+                             for key, entry in data.items() if entry.get("type") == 3}
+                    if rooms:
+                        history.setdefault("rooms", {}).update(rooms)
             if contact_import:
                 history["contacts"][data["public_key"]] = data["name"]
             if names:
@@ -524,11 +751,12 @@ class DashboardStore:
                                                 if i in history["channels"]}
                 history["emptySlots"] = [i for i in history["emptySlots"] if i < limit]
                 history["channelScanComplete"] = len(history["channels"]) + len(history["emptySlots"]) == limit
+            return saved
 
-        revision, _ = self.update(save)
+        revision, saved = self.update(save)
         response = {**result, "dashboard_revision": revision}
-        if record is not None:
-            response["saved_message"] = record
+        if saved is not None:
+            response["saved_message"] = saved
         if archive is not None:
             response["removed_channel"] = archive
         if retired:

@@ -16,6 +16,7 @@ import time
 import unittest
 from pathlib import Path
 from queue import Queue
+from struct import pack
 from types import SimpleNamespace
 from unittest import mock
 
@@ -24,13 +25,57 @@ import bridge
 import meshtastic_radio
 from dashboard_store import DashboardStore
 from dashboard_updates import UpdateManager
-from meshcore.events import Event, EventType
+from meshcore.events import Event, EventDispatcher, EventType
+from meshcore.packets import PacketType
+from meshcore.reader import MessageReader
 from meshtastic.protobuf import config_pb2, localonly_pb2
 from test_channel_library import FakeCommands
 from test_meshtastic import device_config, meshtastic_device
+from test_radio_tracking import PUBLIC_KEY as TRACKER_PUBLIC_KEY, advert
 
 HOST = f"127.0.0.1:{bridge.PORT}"
 TOKEN = "t" * 43
+
+
+class MeshCoreInboxLoggingTest(unittest.TestCase):
+    def test_automatic_replies_distinguish_timeouts_from_journal_outcomes(self):
+        key = ("meshcore", "ble", "AA:BB:CC:DD:EE:FF")
+        text = "private inbox payload"
+        message = Event(EventType.CONTACT_MSG_RECV, {"pubkey_prefix": "abcdef123456", "text": text, "path_len": 255})
+        commands = SimpleNamespace(get_msg=mock.AsyncMock(side_effect=[
+            Event(EventType.ERROR, {"reason": "no_event_received"}), message, message,
+        ]))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "meshcore-inbox.log"
+            inbox_log = bridge.MeshCoreInboxLog(path)
+            store = DashboardStore(Path(directory) / "dashboard.sqlite3")
+            device = SimpleNamespace(commands=commands)
+            try:
+                with (mock.patch.object(bridge, "meshcore_inbox_log", inbox_log),
+                      mock.patch.object(bridge, "dashboard", store),
+                      mock.patch.object(bridge, "connect", mock.AsyncMock(return_value=device)),
+                      mock.patch.dict(bridge.locks, clear=True)):
+                    timeout = asyncio.run(bridge.execute(key, "get_msg", {}, background=True))
+                    saved = asyncio.run(bridge.execute(key, "get_msg", {}, background=True))
+                    with (mock.patch.object(store, "record_radio_result", side_effect=OSError("private exception")),
+                          mock.patch("sys.stderr", new_callable=io.StringIO)):
+                        failed = asyncio.run(bridge.execute(key, "get_msg", {}, background=True))
+            finally:
+                inbox_log.close()
+            content = path.read_text(encoding="utf-8")
+            rows = [json.loads(line) for line in content.splitlines()]
+
+        self.assertEqual(timeout["event"], "command_error")
+        self.assertEqual(saved["saved_message"]["text"], text)
+        self.assertIn("dashboard_error", failed)
+        self.assertEqual([row["stage"] for row in rows], ["check_started", "sdk_reply", "check_started", "sdk_reply",
+                                                         "journal_saved", "check_started", "sdk_reply", "journal_failed"])
+        self.assertEqual([row["check"] for row in rows], [1, 1, 2, 2, 2, 3, 3, 3])
+        self.assertTrue(all(row["source"] == "automatic" for row in rows))
+        self.assertEqual(rows[1]["reason"], "no_event_received")
+        self.assertEqual(rows[4]["id"], saved["saved_message"]["id"])
+        for private_value in (text, "abcdef123456", "private exception"):
+            self.assertNotIn(private_value, content)
 
 
 class ProfileTest(unittest.TestCase):
@@ -56,6 +101,96 @@ class ProfileTest(unittest.TestCase):
                       "meshcore:usb:COM0", "meshcore:ble:/dev/ttyACM0", "other:usb:COM4", "meshcore:usb:/dev/"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 bridge.profile(value)
+
+
+class OperatorVisibilityPreferenceTest(unittest.TestCase):
+    KEY = "radio.dashboard.operatorVisibleRadios"
+    RADIOS = [f"meshcore:usb:COM{number}" for number in range(1, 8)]
+
+    def test_selected_panels_persist_in_order_without_removing_other_radios(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DashboardStore(Path(directory) / "dashboard.sqlite3")
+            for number, radio in enumerate(self.RADIOS):
+                store.set_profile(radio, f"Fixture radio {number + 1}")
+            store.set_preferences({"radio.dashboard.receiveFromBoth": "true"})
+
+            with mock.patch.object(bridge, "dashboard", store):
+                ids = ["meshcore:usb:com6", self.RADIOS[0], self.RADIOS[5], *self.RADIOS[1:5]]
+                bridge.update_dashboard({"op": "preferences", "preferences": {self.KEY: json.dumps(ids)}})
+                state = store.snapshot()
+                expected = [self.RADIOS[5], *self.RADIOS[:5]]
+                self.assertEqual(state["preferences"][self.KEY], json.dumps(expected, separators=(",", ":")))
+                self.assertEqual(state["preferences"]["radio.dashboard.receiveFromBoth"], "true")
+                self.assertEqual(list(state["profiles"]), self.RADIOS)
+
+                bridge.update_dashboard({"op": "preferences", "preferences": {self.KEY: "[]"}})
+                self.assertEqual(store.snapshot()["preferences"][self.KEY], "[]")
+
+    def test_more_than_six_or_malformed_panel_choices_are_rejected(self):
+        for invalid in (json.dumps(self.RADIOS), '{"radio":"meshcore:usb:COM1"}',
+                        '["meshcore:usb:COM1",17]', '["meshcore:usb:COM0"]', "not JSON", None):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "Operator Mode"):
+                bridge.validated_preferences({self.KEY: invalid})
+
+
+class DiagnosticsConnectionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_meshcore_open_records_receive_log_metadata_only_for_current_device(self):
+        key = ("meshcore", "usb", "COM99")
+        dispatcher = EventDispatcher()
+        reader = MessageReader(dispatcher)
+        await dispatcher.start()
+        self.addAsyncCleanup(dispatcher.stop)
+        device = SimpleNamespace(is_connected=True, set_keep_channel_secrets=mock.Mock(), subscribe=dispatcher.subscribe,
+                                 disconnect=mock.AsyncMock())
+        self.enterContext(mock.patch.dict(bridge.radios, clear=True))
+        self.enterContext(mock.patch.dict(bridge.connection_targets, clear=True))
+        self.enterContext(mock.patch.object(bridge, "dashboard", None))
+        self.enterContext(mock.patch.object(bridge, "diagnostics", bridge.RadioDiagnostics()))
+        with mock.patch.object(bridge, "connect_meshcore_serial", new=mock.AsyncMock(return_value=device)):
+            await bridge.open_radio(key)
+        packet = bytes((PacketType.LOG_DATA.value, 16, 256 - 91, 0x0e, 0)) + b"abcd"
+        await reader.handle_rx(packet)
+        await asyncio.wait_for(dispatcher.queue.join(), 1)
+        await bridge.close(key)
+        await reader.handle_rx(packet)
+        await asyncio.wait_for(dispatcher.queue.join(), 1)
+        rows = bridge.diagnostics.snapshot(key)["packets"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual({field: value for field, value in rows[0].items() if field != "time"},
+                         {"type": "ACK", "route": "Direct", "bytes": 6, "rssi": -91, "snr": 4.0})
+
+    async def test_meshcore_tracking_uses_signed_positions_and_keeps_last_heard_separate(self):
+        key = ("meshcore", "usb", "COM99")
+        tracker_id = f"meshcore:{TRACKER_PUBLIC_KEY}"
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        store = DashboardStore(Path(directory) / "tracking.sqlite3")
+        store.save_tracker(tracker_id, "QA sensor")
+        dispatcher = EventDispatcher()
+        reader = MessageReader(dispatcher)
+        await dispatcher.start()
+        self.addAsyncCleanup(dispatcher.stop)
+        device = SimpleNamespace(is_connected=True, set_keep_channel_secrets=mock.Mock(), subscribe=dispatcher.subscribe,
+                                 disconnect=mock.AsyncMock())
+        self.enterContext(mock.patch.dict(bridge.radios, clear=True))
+        self.enterContext(mock.patch.dict(bridge.connection_targets, clear=True))
+        self.enterContext(mock.patch.object(bridge, "dashboard", store))
+        self.enterContext(mock.patch.object(bridge, "watched_trackers", frozenset({tracker_id})))
+        self.enterContext(mock.patch.object(bridge, "diagnostics", bridge.RadioDiagnostics()))
+        with mock.patch.object(bridge, "connect_meshcore_serial", new=mock.AsyncMock(return_value=device)):
+            await bridge.open_radio(key)
+
+        now = int(bridge.time())
+        log = bytes((PacketType.LOG_DATA.value, 16, 256 - 91))
+        await reader.handle_rx(log + advert(b"\x14" + pack("<ii", 29_450_000, -98_420_000), time=now - 60))
+        await asyncio.wait_for(dispatcher.queue.join(), 2)
+        await reader.handle_rx(log + advert(b"\x04", time=now))
+        await asyncio.wait_for(dispatcher.queue.join(), 2)
+        await asyncio.wait_for(dispatcher.stop(), 2)
+        saved, = store.tracking_snapshot()["trackers"]
+        self.assertEqual(len(saved["history"]), 1)
+        self.assertEqual(saved["latest"]["timestamp"], now - 60)
+        self.assertEqual(saved["latest"]["source"], "meshcore_advert")
+        self.assertGreater(saved["last_heard"], saved["latest"]["timestamp"])
 
 
 class HttpTest(unittest.TestCase):
@@ -101,6 +236,55 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertIn(f'data-platform="{bridge.PAGE_PLATFORM}"'.encode(), data)
         self.assertNotIn(b"@@", data)
+
+    def test_tracking_requires_access_and_confirmed_history_removal(self):
+        endpoint = "/api/tracking"
+        tracker_id = "meshtastic:!10203040"
+        json_headers = {"Content-Type": "application/json"}
+        headers = {"X-Mesh-Token": TOKEN, **json_headers}
+        self.assertEqual(self.request("GET", endpoint)[0].status, 401)
+        self.assertEqual(self.request("POST", endpoint, {"op": "save", "id": tracker_id}, json_headers)[0].status, 401)
+        save = {"op": "save", "id": tracker_id, "label": "QA tracker", "stale_minutes": 10, "retention_days": 7}
+        self.assertEqual(self.request("POST", endpoint, save, headers)[0].status, 200)
+        try:
+            status, response = self.request("GET", endpoint + "?hours=1", headers=headers)
+            self.assertEqual(status.status, 200)
+            trackers = json.loads(response)["trackers"]
+            saved = next(tracker for tracker in trackers if tracker["id"] == tracker_id)
+            self.assertEqual(saved["label"], "QA tracker")
+            self.assertIsNone(saved["latest"])
+            remove = {"op": "remove", "id": tracker_id}
+            self.assertEqual(self.request("POST", endpoint, remove, headers)[0].status, 400)
+            self.assertTrue(bridge.dashboard.is_tracking(tracker_id))
+        finally:
+            self.request("POST", endpoint, {"op": "remove", "id": tracker_id, "confirm": True}, headers)
+
+    def test_tracking_records_lo_ra_reports_across_receivers_without_browser_polling(self):
+        tracker_id = "meshtastic:!10203041"
+        first_radio = ("meshtastic", "usb", "COM3")
+        second_radio = ("meshtastic", "usb", "COM4")
+        now = int(bridge.time())
+        position = {"from": 0x10203041, "id": 917, "decoded": {"portnum": "POSITION_APP", "position": {
+            "latitudeI": 294502000, "longitudeI": -984200000, "timestamp": now - 200, "precisionBits": 15
+        }}}
+        telemetry = {"from": 0x10203041, "decoded": {"portnum": "TELEMETRY_APP",
+                     "telemetry": {"deviceMetrics": {"batteryLevel": 67}}}}
+        bridge.dashboard.save_tracker(tracker_id, "QA field tracker")
+        try:
+            with mock.patch.object(bridge, "watched_trackers", frozenset({tracker_id})):
+                bridge.track_meshtastic_packet(first_radio, position)
+                bridge.track_meshtastic_packet(second_radio, position)
+                bridge.track_meshtastic_packet(first_radio, {**position, "viaMqtt": True, "id": 918})
+                bridge.track_meshtastic_packet(first_radio, telemetry)
+            trackers = bridge.dashboard.tracking_snapshot()["trackers"]
+            saved = next(tracker for tracker in trackers if tracker["id"] == tracker_id)
+            self.assertEqual(len(saved["history"]), 1)
+            self.assertEqual(saved["latest"]["receivers"], ["meshtastic:usb:COM3", "meshtastic:usb:COM4"])
+            self.assertEqual(saved["latest"]["timestamp"], now - 200)
+            self.assertGreater(saved["last_heard"], saved["latest"]["timestamp"])
+            self.assertEqual(saved["battery_percent"], 67)
+        finally:
+            bridge.dashboard.remove_tracker(tracker_id)
 
     def test_map_library_is_served_without_the_key(self):
         for path, kind in (("/vendor/leaflet/leaflet.js", "text/javascript; charset=utf-8"),
@@ -148,6 +332,64 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(response.status, 401)
         response, _ = self.request("GET", "/api/dashboard-state", headers={"X-Mesh-Token": TOKEN})
         self.assertEqual(response.status, 200)
+
+    def test_diagnostics_is_protected_and_does_not_open_a_radio(self):
+        url = "/api/diagnostics?radio=meshcore%3Ausb%3ACOM99"
+        response, _ = self.request("GET", url)
+        self.assertEqual(response.status, 401)
+        with mock.patch.object(bridge, "connect", new_callable=mock.AsyncMock) as connect:
+            response, data = self.request("GET", url, headers={"X-Mesh-Token": TOKEN})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(data), {"connected": False, "packets": [], "samples": []})
+        connect.assert_not_awaited()
+
+    def test_room_host_setup_needs_access_key_and_explicit_confirmation_to_write(self):
+        response, _ = self.request("GET", "/api/room-host/ports")
+        self.assertEqual(response.status, 401)
+        response, data = self.request("POST", "/api/room-host", {"operation": "save", "address": "COM99"},
+                                      {"X-Mesh-Token": TOKEN, "Content-Type": "application/json"})
+        self.assertEqual(response.status, 400)
+        self.assertIn("Confirm", json.loads(data)["error"])
+
+    def test_room_host_setup_targets_only_the_verified_usb_port(self):
+        key = "ab" * 32
+        headers = {"X-Mesh-Token": TOKEN, "Content-Type": "application/json"}
+        request = {"operation": "save", "address": "com99", "expected_key": key, "confirm": True,
+                   "changes": {"name": "Test room"}}
+        with (mock.patch.dict(bridge.connection_targets, clear=True),
+              mock.patch.object(bridge, "configure_room_host", return_value={"room_key": key}) as save):
+            response, data = self.request("POST", "/api/room-host", request, headers)
+            self.assertEqual((response.status, json.loads(data)), (200, {"room_key": key}))
+            save.assert_called_once_with("COM99", key, {"name": "Test room"})
+            bridge.connection_targets[("usb", "COM99")] = SimpleNamespace()
+            response, data = self.request("POST", "/api/room-host", request, headers)
+            self.assertEqual(response.status, 400)
+            self.assertIn("Disconnect", json.loads(data)["error"])
+            save.assert_called_once()
+
+    def test_diagnostics_samples_an_idle_connected_radio_once_for_multiple_reads(self):
+        key = ("meshcore", "usb", "COM99")
+        commands = SimpleNamespace(
+            get_stats_radio=mock.AsyncMock(return_value=Event(EventType.STATS_RADIO, {
+                "noise_floor": -113, "tx_air_secs": 12, "rx_air_secs": 58,
+            })),
+            get_stats_core=mock.AsyncMock(return_value=Event(EventType.STATS_CORE, {"uptime_secs": 320})),
+        )
+        device = SimpleNamespace(is_connected=True, commands=commands)
+        url = "/api/diagnostics?radio=meshcore%3Ausb%3ACOM99"
+        with (mock.patch.dict(bridge.radios, {key: device}, clear=True),
+              mock.patch.dict(bridge.locks, clear=True),
+              mock.patch.object(bridge, "diagnostics", bridge.RadioDiagnostics())):
+            for _ in range(2):
+                response, data = self.request("GET", url, headers={"X-Mesh-Token": TOKEN})
+                self.assertEqual(response.status, 200)
+                snapshot = json.loads(data)
+                self.assertTrue(snapshot["connected"])
+                self.assertEqual(len(snapshot["samples"]), 1)
+                self.assertEqual(snapshot["samples"][0]["noise_floor"], -113)
+                self.assertNotIn("tx_airtime", snapshot["samples"][0])
+        commands.get_stats_radio.assert_awaited_once()
+        commands.get_stats_core.assert_awaited_once()
 
     def test_post_requires_the_access_key_and_json(self):
         body = {"op": "profile", "id": "meshcore:usb:COM4", "label": "Desk"}
@@ -335,6 +577,21 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(calls, [("meshcore", "node_map", True), ("meshtastic", "node_map", True)])
         for actions in (bridge.ACTIONS, bridge.MESHTASTIC_ACTIONS, bridge.READ):
             self.assertNotIn("node_map", actions, "The map read is not a command of its own in the command tabs")
+
+    def test_trace_path_requires_foreground_confirmation_for_each_protocol(self):
+        headers = {"Content-Type": "application/json", "X-Mesh-Token": TOKEN}
+        with mock.patch.object(bridge, "execute", new_callable=mock.AsyncMock) as execute:
+            execute.return_value = {"event": "trace_path", "data": {"outbound": [], "inbound": []}}
+            for radio, destination in (("meshcore:usb:COM4", "aa" * 32),
+                                       ("meshtastic:ble:AA:BB:CC:DD:EE:FF", "!00000002")):
+                body = {"action": "trace_path", "radio": radio, "args": {"destination_id": destination}}
+                response, _ = self.request("POST", "/api/action", body, headers)
+                self.assertEqual(response.status, 400)
+                response, _ = self.request("POST", "/api/action", {**body, "background": True, "confirm": True}, headers)
+                self.assertEqual(response.status, 400)
+                response, _ = self.request("POST", "/api/action", {**body, "confirm": True}, headers)
+                self.assertEqual(response.status, 200)
+            self.assertEqual(execute.await_count, 2)
 
     def test_radio_status_needs_the_key(self):
         path = "/api/status?radio=meshtastic:ble:AA:BB:CC:DD:EE:FF"
@@ -1246,7 +1503,7 @@ class BluetoothRetryHarness(unittest.TestCase):
         test = self
 
         class FakeRadio:
-            def __init__(self, transport, address, on_message=None, *, messages=None):
+            def __init__(self, transport, address, on_message=None, *, messages=None, on_packet=None):
                 test.started.append((transport, address))
                 if not test.release.wait(5):
                     raise TimeoutError("The test never let the radio connect.")
@@ -1847,7 +2104,7 @@ class InboxTest(unittest.TestCase):
         made = []
 
         class Radio:
-            def __init__(self, transport, address, on_message=None, *, messages=None):
+            def __init__(self, transport, address, on_message=None, *, messages=None, on_packet=None):
                 made.append(messages)
 
         with mock.patch.object(bridge, "MeshtasticRadio", Radio), mock.patch.dict(bridge.meshtastic_inboxes, clear=True):
@@ -1864,6 +2121,8 @@ class NodeMapTest(unittest.TestCase):
 
     def setUp(self):
         bridge.locks.clear()
+        self.enterContext(mock.patch.dict(bridge.contact_rosters, clear=True))
+        self.enterContext(mock.patch.dict(bridge.direct_trace_routes, clear=True))
         self.saved = mock.patch.object(bridge, "dashboard", mock.Mock(is_profile_removed=mock.Mock(return_value=False)))
         self.saved.start()
         self.addCleanup(self.saved.stop)
@@ -1964,6 +2223,50 @@ class NodeMapTest(unittest.TestCase):
         own = {"name": "Desk", "adv_lat": 0.0, "adv_lon": 0.0}
         self.assertEqual(bridge.meshcore_node_map(own, {}),
                          {"self": {"name": "Desk", "lat": None, "lon": None, "accuracy_m": None}, "nodes": [], "total": 0})
+
+    def test_trace_includes_start_of_each_reported_direction(self):
+        target = "ab" * 32
+        received = [{"id": target, "label": "Repeater", "snr": 4}]
+        returned = [{"id": "self", "label": "This radio", "snr": 2}]
+        with mock.patch.object(bridge, "connect", new_callable=mock.AsyncMock) as connect, \
+                mock.patch.object(bridge, "trace_meshcore", new_callable=mock.AsyncMock) as trace:
+            trace.return_value = (received, returned)
+            result = asyncio.run(bridge.execute(self.MESHCORE, "trace_path", {"destination_id": target.upper()}))
+            trace.assert_awaited_once_with(connect.return_value, target, direct_repeaters=(), contacts=None)
+        self.assertEqual(result, {"event": "trace_path", "data": {
+            "outbound": [{"id": "self", "label": "This radio", "snr": None}, *received],
+            "inbound": [{"id": target, "label": "Repeater", "snr": None}, *returned],
+        }})
+
+    def test_trace_declines_invalid_destination_before_connecting(self):
+        with mock.patch.object(bridge, "connect", new_callable=mock.AsyncMock) as connect:
+            with self.assertRaisesRegex(ValueError, "valid trace destination"):
+                asyncio.run(bridge.execute(self.MESHCORE, "trace_path", {"destination_id": "!12345678"}))
+            connect.assert_not_awaited()
+
+    def test_trace_reuses_only_the_same_connections_fresh_map_roster(self):
+        radio, other_radio = object(), object()
+        target = "ab" * 32
+        contacts = {target: {"type": 2}}
+        with mock.patch.object(bridge, "connect", new=mock.AsyncMock(return_value=radio)), \
+                mock.patch.object(bridge, "trace_meshcore", new=mock.AsyncMock(return_value=([], []))) as trace, \
+                mock.patch.object(bridge, "monotonic", return_value=100):
+            for cached_radio, expires, expected in ((radio, 101, contacts), (other_radio, 101, None), (radio, 99, None)):
+                with self.subTest(cached_radio=cached_radio, expires=expires):
+                    bridge.contact_rosters[self.MESHCORE] = (cached_radio, expires, contacts)
+                    asyncio.run(bridge.execute(self.MESHCORE, "trace_path", {"destination_id": target}))
+                    trace.assert_awaited_with(radio, target, direct_repeaters=(), contacts=expected)
+
+    def test_direct_trace_evidence_only_applies_to_the_scanning_connection(self):
+        radio = object()
+        with mock.patch.dict(bridge.direct_trace_routes, {self.MESHCORE: (radio, 100, {"ab" * 32})}, clear=True), \
+                mock.patch.object(bridge, "monotonic", return_value=99) as clock:
+            self.assertEqual(bridge.recent_direct_repeaters(self.MESHCORE, radio), {"ab" * 32})
+            self.assertEqual(bridge.recent_direct_repeaters(self.MESHTASTIC, radio), ())
+            clock.return_value = 101
+            self.assertEqual(bridge.recent_direct_repeaters(self.MESHCORE, radio), ())
+            bridge.direct_trace_routes[self.MESHCORE] = (radio, 200, {"ab" * 32})
+            self.assertEqual(bridge.recent_direct_repeaters(self.MESHCORE, object()), ())
 
     def test_meshcore_map_fails_plainly_when_the_radio_does_not_answer(self):
         class Commands:

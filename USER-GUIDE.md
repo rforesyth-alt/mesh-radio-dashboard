@@ -10,6 +10,7 @@ Radio controls and readings depend on firmware, hardware, and connection type.
 | **Messages** | Send, receive, and search channel messages and direct messages on one radio. |
 | **Channels** | Inspect radio slots and manage the saved channel library. |
 | **Nearby nodes** | Discover or inspect nodes in a list and view reported positions on a map. |
+| **Tracking** | Follow selected trackers, check their last position, and view saved trails. |
 | **Readings** | Inspect the selected radio's measurements and request specific values. |
 | **Contacts** | Search the selected radio's contacts, filter by node type, and run supported contact commands. |
 | **Settings** | Read configuration across radios and edit settings on the selected radio. |
@@ -54,6 +55,21 @@ Radio controls and readings depend on firmware, hardware, and connection type.
 4. Scroll back for earlier messages and click **Jump to latest** to return to new traffic. Open **Removed channels** to read saved conversations for unloaded or replaced channels.
 5. Expand **Search messages**. Enter text from the message, sender, or conversation. Use **To me** for mentions and incoming direct messages, **Mentions of me** or **Direct messages to me** to narrow the results, or **All messages** for a broader search. Click a match to open it in context. Use **Show more matches** when available.
 
+Conversations in **Messages** and **Operator Mode** follow the order MRT logs sends and receives. Incoming messages still show the timestamp reported by the radio.
+
+### MeshCore rooms
+
+1. In **Messages**, open **Rooms** and use **Find rooms** to read the selected radio's saved room servers. You can also open a saved room from **Nearby nodes**. In **Operator Mode**, import contacts if needed and choose the room in that radio's **Conversation** selector.
+2. Select **Join room** and enter the room's password if it requires one. Older posts can arrive over several inbox checks. Turn on **Receive while open** or use **Import inbox** to keep checking. **Read-only** access lets you catch up without posting.
+3. Type a post and send it. **Posted** means the room server acknowledged it. Joining again after a disconnect can restore recent posts, and MRT keeps the room history it already received. Room passwords are used for the join and are not saved by MRT.
+
+#### Create and manage a room
+
+1. In **Messages → Rooms**, click **Create room**, or choose **Add radio → Set up room server**. Use the MeshCore firmware flasher linked in the dialog to prepare a spare radio with **Room Server** firmware. Connect that radio over USB and read the host. MRT verifies the firmware role and shows the room’s public key before enabling changes.
+2. Set the room name and admin and guest passwords. Choose whether visitors can read without the guest password. Match the host’s frequency, bandwidth, spreading factor, and coding rate to the companion radios that will use it. Restart the host if the dashboard asks after a LoRa change.
+3. Use **Sync clock** to set the host’s time from the computer when needed. Click **Announce room** to make it discoverable on the mesh. On your companion radio, use **Find rooms** once the room’s advert has been saved to its contacts.
+4. Open the room conversation in **Messages** or **Operator Mode**, then choose **Manage room**. Sign in with the room’s admin password to read status, telemetry, and settings over the mesh. With MeshCore Room Server firmware v1.7.3 or later, choose **Read room settings** to check the current values. You can change the room name and allow or disallow read-only visitor logins. **Save over mesh** verifies each change with the room server. The editor displays the reported LoRa configuration. Use **USB setup** for password or LoRa changes and to announce a new name so other radios can discover it.
+
 ### Contacts, channel tools, and region scope
 
 - **MeshCore direct messages** — Expand **Direct messages → Add contact**. Paste a MeshCore contact link or a full 64-digit hexadecimal public key. If adding by key, enter a name if desired. Click **Save to radio**, then select that contact. The other operator also needs your MeshCore contact to receive your direct messages.
@@ -75,13 +91,22 @@ Radio controls and readings depend on firmware, hardware, and connection type.
 - **List → Scan for nodes** — Select the radio and start a scan. MeshCore sends a discovery request, listens for direct LoRa replies for about 12 seconds, and fills in known contact information. Meshtastic reads its existing node list. On Meshtastic, use **Direct only** to see nodes with a reported zero-hop route.
 - Use **Find node** to search by name or ID. Sort by fewest hops, strongest RSSI, highest SNR, or most recently heard. Expand **Details** for additional information, such as position and telemetry, when the radio supplies it.
 - **Map** plots nodes with a reported position from the radio's saved contacts or node list. Choose **Refresh map** to reread it. Click a marker to inspect the node and **Details** for the full record. Distance rings appear when your own radio reports a position. A dashed circle indicates approximate Meshtastic location, and faded markers identify nodes heard through MQTT.
+- Open **Trace Path** on the map, choose a destination, and confirm the trace packet. On MeshCore, choose a saved repeater with a known route. If its route is missing, use **List → Scan for nodes** first. A recent direct reply lets you trace that saved repeater without changing its route. On Meshtastic, choose a saved node. The numbered route shows each reported hop and its signal-to-noise ratio where available. Select **Outbound** or **Return** to switch which direction is drawn. Hops without a known location stay in the list and leave a gap on the map.
 - Turn off **Street map** to use the plain background. With it on, the browser requests map tiles from OpenStreetMap, which sees your IP address and the area viewed. Loading the node map itself sends no packets over the mesh.
+
+## Tracking
+
+1. Open **Tracking → Add tracker**, select a connected receiver, and click **Read known nodes**. Find the tracker by name or ID. You can also choose **Track node** from its details in **Nearby nodes**. Configure the overdue threshold for each tracker’s reporting schedule.
+2. Select a tracker to see its position and receiving radios. **Follow** keeps the selected tracker in view. Switch between **1 hour**, **24 hours**, and **7 days** to review the trail. Gaps in reporting break the trail. Approximate positions show an area of uncertainty.
+3. MRT records Meshtastic position packets and signed MeshCore adverts with coordinates from connected receivers, even when the browser tab is closed while the dashboard service keeps running. Some adverts carry manually set coordinates. A saved position is marked as cached until a new report arrives. **Last heard** may be more recent than the last position. Meshtastic battery, speed, and altitude appear when the tracker sends the corresponding data.
+4. MRT stores tracker history on the computer for watched devices. The default is seven days, with longer retention configurable per tracker. **Clear history** erases positions already recorded for that tracker. **Stop tracking** also stops recording it. Turning on the street map requests tiles for the viewed area from OpenStreetMap.
 
 ## Readings
 
 1. Select the radio, open **Readings**, and choose **Refresh readings**. Look at the reported radio identity, firmware, battery or storage, and available radio and packet statistics.
-2. Expand **Read a specific value**, choose a command such as **Radio clock**, **Battery and storage**, or **Firmware and hardware**, then click **Run command**. Inspect **Radio response**, and expand **Raw JSON** if you need the underlying fields.
-3. Use this page to check a reported value after a change or to see which values the radio supplies. The available commands are drawn from the selected protocol's command catalog.
+2. Use **Radio diagnostics** for the selected radio. The **Packet receive log** shows per-packet metadata such as signal level (RSSI), signal-to-noise ratio (SNR), and packet type when the radio reports them. The log keeps recent entries in memory while the dashboard is running.
+3. Use the **Noise floor**, **Airtime**, and **Signal waterfall** views to see how conditions change over time. MeshCore transmit and receive airtime are calculated from the change in radio counters. Meshtastic reports transmit airtime and channel usage. The waterfall plots measured signal levels over time on the radio’s tuned channel. Available readings depend on the firmware.
+4. Expand **Read a specific value**, choose a command such as **Radio clock**, **Battery and storage**, or **Firmware and hardware**, then click **Run command**. Inspect **Radio response**, and expand **Raw JSON** if you need the underlying fields.
 
 ## Contacts
 
@@ -120,12 +145,13 @@ Radio controls and readings depend on firmware, hardware, and connection type.
 
 ## Operator Mode
 
-1. Click **Operator Mode**. Each saved radio has its own panel with link status, readings when available, a **Conversation** selector, and a composer. Use **Connect** or **Disconnect** on the specific panel.
-2. Select **All messages** to watch mixed traffic, or pick a channel, direct conversation, or archived thread. The **Last hour** traffic summary shows recent received and sent message activity. Use **Show older messages** and **Back to latest** to navigate the log.
-3. Pick a live conversation to reply. When **Send to** appears, choose a channel or contact explicitly. Check the radio label, type the message, and click **Send**. MeshCore channel messages can use the same **Region scope** control as Messages.
-4. Use **Read inbox** for a manual check, **Import channels and contacts** to refresh destinations, and **Add contact** on MeshCore to save a contact. Turn on the shared multi-radio receive option for continuous monitoring.
-5. Expand **Search messages across radios** to find a past message. Use the same search filters as Messages, then click a result to open the matching radio and conversation.
-6. On MeshCore, click **Send advert**, choose **Nearby only (zero hop)** for direct listeners or **Via repeaters (flood)** for a relayed announcement, and confirm with **Send advert**. Click **Exit Operator Mode** to return to the regular workspace.
+1. Click **Operator Mode**. The first six saved radios appear by default. Click **Choose radios** to pick up to six panels, then click **Apply**. MRT remembers your choices across browsers. Hidden radios stay connected. To keep checking all of their inboxes, select **Receive from all saved radios** in the picker or radio toolbar.
+2. Each visible panel has its radio’s link status, readings when available, a **Conversation** selector, and a composer. Use **Connect** or **Disconnect** on the specific panel.
+3. Select **All messages** to watch mixed traffic, or pick a channel, direct conversation, or archived thread. The **Last hour** traffic summary shows recent received and sent message activity. Use **Show older messages** and **Back to latest** to navigate the log.
+4. Pick a live conversation to reply. When **Send to** appears, choose a channel or contact explicitly. Check the radio label, type the message, and click **Send**. MeshCore channel messages can use the same **Region scope** control as Messages.
+5. Use **Read inbox** for a manual check, **Import channels and contacts** to refresh destinations, and **Add contact** on MeshCore to save a contact.
+6. Expand **Search messages across radios** to find a past message. Results for visible radios open in their Operator Mode panel. Results for hidden radios open in **Messages**.
+7. On MeshCore, click **Send advert**, choose **Nearby only (zero hop)** for direct listeners or **Via repeaters (flood)** for a relayed announcement, and confirm with **Send advert**. Click **Exit Operator Mode** to return to the regular workspace.
 
 ## Help, updates, and saved data
 

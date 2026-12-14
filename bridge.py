@@ -2,7 +2,8 @@
 """Local dashboard and JSON bridge for MeshCore and Meshtastic radios."""
 import asyncio
 import concurrent.futures
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, replace
 import hashlib
 import hmac
 import inspect
@@ -23,17 +24,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 from bleak import BleakScanner
+from meshcore import MeshCore
 from meshcore.events import EventType
 from serial.tools import list_ports
 from bluetooth_signal import BluetoothSignals, advertisement_rssi, bluetooth_radio
 from meshcore_ble import connect_meshcore_ble
 from meshcore_contacts import parse_contact, save_contact
+from meshcore_room_admin import read_room_admin, room_command_reply, send_room_command, verify_room_admin
+from meshcore_room_host import announce_room_host, configure_room_host, read_room_host, sync_room_host_clock
+from meshcore_room_remote_settings import RoomCommandTimeout, read_remote_room_settings, save_remote_room_settings
+from meshcore_rooms import (ROOM_ACTIONS, ROOM_SETTINGS_ACTIONS, RoomPostUnconfirmed, companion_clock, join_room,
+                            post_to_room, read_room_contacts,
+                            room_name_from_roster, room_post_fields, room_public_key, validate_room_text,
+                            validated_room_name)
 from meshcore_serial import connect_meshcore_serial
 from meshcore_settings import read_meshcore_editor, write_meshcore_editor
+from meshcore_trace import meshcore_trace_targets, trace_meshcore
 from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHTASTIC_ACTIONS
 from meshtastic_settings import EditableSettingsReadError, editable_settings, finish_editable_settings
+from meshtastic_trace import trace_meshtastic
+from radio_diagnostics import MeshCoreInboxLog, MeshCoreInboxReader, RadioDiagnostics, meshcore_packet, meshtastic_packet
+from radio_tracking import meshcore_position_report, meshtastic_position_report, meshtastic_tracker_id
 from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
-from dashboard_store import DashboardStore
+from dashboard_store import DashboardStore, tracking_id
 from channel_library import ACTIONS as CHANNEL_LIBRARY_ACTIONS, ChannelLibrary, save_manual_channel
 from dashboard_updates import DATA_DIR, RESTART_EXIT_CODE, VERSION, UpdateError, UpdateManager
 from user_guide import OFFLINE_FILE, render_user_guide
@@ -77,6 +90,8 @@ ACTIONS = {name: group for group, names in GROUPS.items() for name in names.spli
 CLOSE_TIMEOUT = 15
 # How long a browser request waits for the radio. Keep it under the 75 s an update waits for requests to finish.
 REQUEST_TIMEOUT = 65
+ROOM_REQUEST_TIMEOUT = 85
+ROOM_SETTINGS_TIMEOUT = 60
 # Reading every channel slot for the channel library takes longer. An update waits only 75 s for it, then asks to
 # try again.
 CHANNEL_SCAN_TIMEOUT = 240
@@ -112,6 +127,16 @@ meshtastic_inboxes = {}
 node_scans = set()
 DISCOVERY_SECONDS = 12
 DISCOVERY_TYPES = {1: "Companion", 2: "Repeater", 3: "Room server", 4: "Sensor"}
+DIRECT_TRACE_SECONDS = 180
+direct_trace_routes = {}
+CONTACT_ROSTER_SECONDS = 60
+contact_rosters = {}
+room_sessions = {}
+pending_meshcore_messages = {}
+watched_trackers = frozenset()
+tracking_preferences_lock = threading.Lock()
+diagnostics = RadioDiagnostics()
+meshcore_inbox_log = MeshCoreInboxLog(DATA_DIR / "meshcore-inbox.log")
 dashboard = None
 updates = None
 token = None
@@ -160,6 +185,9 @@ def connected(key):
 
 
 async def close(key):
+    direct_trace_routes.pop(key, None)
+    contact_rosters.pop(key, None)
+    room_sessions.pop(key, None)
     await release(radios.pop(key, None))
 
 
@@ -346,7 +374,18 @@ async def open_radio(key):
         raise RuntimeError(f"The radio did not connect. Check its firmware and {where}.")
     if protocol == "meshcore":
         radio.set_keep_channel_secrets(False)
+        if isinstance(radio, MeshCore):
+            radio.connection_manager.set_reader(MeshCoreInboxReader(radio._reader, meshcore_inbox_log, key))
     radios[key] = radio
+    if protocol == "meshcore" and callable(getattr(radio, "subscribe", None)):
+        def receive_packet(event):
+            if radios.get(key) is radio:
+                diagnostics.record_packet(key, meshcore_packet(event.payload))
+        radio.subscribe(EventType.RX_LOG_DATA, receive_packet)
+        async def receive_tracking_advert(event):
+            if watched_trackers and radios.get(key) is radio:
+                await asyncio.to_thread(track_meshcore_packet, key, event.payload)
+        radio.subscribe(EventType.RX_LOG_DATA, receive_tracking_advert, attribute_filters={"payload_type": 4})
     if target is None:
         connection_targets[endpoint] = ConnectionTarget(key)
         record_connection_event(key, "connected")
@@ -364,6 +403,9 @@ async def open_meshtastic(key):
     radio that never finishes connecting would keep the dashboard from stopping."""
     _, transport, address = key
     on_message = journal_received(":".join(key))
+    def on_packet(packet):
+        diagnostics.record_packet(key, meshtastic_packet(packet))
+        track_meshtastic_packet(key, packet)
     # Texts not read yet stay queued for the next connection to this radio.
     messages = meshtastic_inboxes.setdefault(key, Queue())
     opened = concurrent.futures.Future()
@@ -371,7 +413,7 @@ async def open_meshtastic(key):
 
     def run():
         try:
-            opened.set_result(MeshtasticRadio(transport, address, on_message, messages=messages))
+            opened.set_result(MeshtasticRadio(transport, address, on_message, messages=messages, on_packet=on_packet))
         except concurrent.futures.CancelledError:
             # The radio loop would take a cancellation for its own: nothing would say why, and no retry would wait.
             opened.set_exception(RuntimeError("The connection to the Meshtastic radio closed during setup. "
@@ -401,6 +443,42 @@ def skip_background_read(key):
     endpoint = key[1:]
     target = connection_targets.get(endpoint)
     return endpoint in paused_endpoints or (target is not None and (target.key != key or not connected(key)))
+
+
+def diagnostics_fields(radio, core):
+    fields = {}
+    if isinstance(radio, dict) and radio.get("event") == "stats_radio":
+        fields.update(radio.get("data") or {})
+    if isinstance(core, dict) and core.get("event") == "stats_core":
+        fields.update(core.get("data") or {})
+    return fields
+
+
+async def read_radio_diagnostics(key):
+    """Take a local stats sample when idle without opening a link or blocking foreground commands."""
+    error = None
+    if connected(key) and key[1:] not in paused_endpoints and diagnostics.sample_due(key):
+        lock = locks.setdefault(key[1:], asyncio.Lock())
+        if not lock.locked():
+            async with lock:
+                device = radios.get(key)
+                if device is not None and connected(key) and key[1:] not in paused_endpoints:
+                    radio = core = None
+                    try:
+                        async with asyncio.timeout(4):
+                            if key[0] == "meshcore":
+                                radio = clean(await device.commands.get_stats_radio())
+                                core = clean(await device.commands.get_stats_core())
+                            else:
+                                radio = await asyncio.to_thread(device.run, "get_stats_radio")
+                                core = await asyncio.to_thread(device.run, "get_stats_core")
+                    except (Exception, SystemExit):
+                        error = "Radio statistics could not be refreshed."
+                    diagnostics.record_sample(key, key[0], diagnostics_fields(radio, core))
+    result = {"connected": connected(key), **diagnostics.snapshot(key)}
+    if error:
+        result["error"] = error
+    return result
 
 
 async def retry_connection(endpoint, target):
@@ -476,17 +554,27 @@ async def watch_connections():
             ble_signals.sample_if_due(BleakScanner, {target.key[2] for target in ble_targets if connected(target.key)})
 
 
+def room_access(session):
+    access = {"can_post": session.can_post}
+    if session.is_admin:
+        access["is_admin"] = True
+    return access
+
+
 def radio_status(key):
     """What the page shows for a radio: connected, reconnecting by itself, or paused by Disconnect."""
     is_connected = connected(key)
     endpoint = key[1:] if key else None
     paused = endpoint in paused_endpoints
     target = connection_targets.get(endpoint)
-    return {
+    status = {
         "connected": is_connected,
         "reconnecting": not is_connected and not paused and target is not None and target.key == key,
         "manual_disconnect": paused,
     }
+    if is_connected and (sessions := room_sessions.get(key)):
+        status["rooms"] = {room: room_access(session) for room, session in sessions.copy().items()}
+    return status
 
 
 async def read_meshcore_slot(commands, channel_idx):
@@ -619,6 +707,7 @@ async def scan_nodes(key):
         if not radio.is_connected:
             raise RuntimeError("The radio disconnected before the scan finished.")
         if not replies:
+            direct_trace_routes.pop(key, None)
             return {"event": "nearby_nodes", "data": {"nodes": []}}
 
         contacts = {**radio.pending_contacts, **radio.contacts}
@@ -638,6 +727,7 @@ async def scan_nodes(key):
             inbox = state["inboxes"].get(":".join(key), {})
             names.update(inbox.get("contacts", {}))
         known_keys = contacts.keys() | names.keys()
+        direct_repeaters = set()
         for node_id, node in replies.items():
             matched_key = node_id
             if len(node_id) == 16 and node_id not in known_keys:
@@ -647,7 +737,10 @@ async def scan_nodes(key):
             contact = contacts.get(matched_key)
             if contact:
                 node["details"] = contact
+            if node["role"] == "Repeater" and len(matched_key) == 64:
+                direct_repeaters.add(matched_key)
             node["name"] = (contact or {}).get("adv_name") or names.get(matched_key)
+        direct_trace_routes[key] = (radio, monotonic() + DIRECT_TRACE_SECONDS, direct_repeaters)
         return node_details({"event": "nearby_nodes", "data": {"nodes": list(replies.values())}})
     finally:
         node_scans.discard(endpoint)
@@ -722,7 +815,22 @@ def meshtastic_node_map(device):
     user = mine.get("user") or {}
     place = meshtastic_place(mine.get("position")) or {"lat": None, "lon": None, "accuracy_m": None}
     return {"self": {"name": user.get("longName") or user.get("shortName"), **place}, "nodes": nodes,
-            "total": len(known)}
+            "total": len(known), "trace_targets": [{"id": node["id"], "label": node["name"] or node["id"]}
+                                                   for node in known]}
+
+
+def remember_contact_roster(key, device, contacts):
+    if isinstance(contacts, dict) and len(contacts) == getattr(getattr(device, "_reader", None), "contact_nb", None):
+        contact_rosters[key] = (device, monotonic() + CONTACT_ROSTER_SECONDS, dict(contacts))
+    else:
+        contact_rosters.pop(key, None)
+
+
+def recent_contact_roster(key, device):
+    roster = contact_rosters.get(key)
+    if roster is not None and roster[0] is device and roster[1] > monotonic():
+        return roster[2]
+    return None
 
 
 async def read_node_map(key):
@@ -734,10 +842,346 @@ async def read_node_map(key):
     else:
         own = await device.commands.send_appstart()
         contacts = await device.commands.get_contacts()
-        if own is None or own.type != EventType.SELF_INFO or contacts is None or contacts.type != EventType.CONTACTS:
+        if (own is None or own.type != EventType.SELF_INFO or contacts is None or contacts.type != EventType.CONTACTS
+                or not isinstance(contacts.payload, dict)):
             raise RuntimeError("The radio did not return its saved contacts. Choose Refresh map to try again.")
         data = meshcore_node_map(own.payload, contacts.payload)
+        remember_contact_roster(key, device, contacts.payload)
+        data["trace_targets"] = meshcore_trace_targets(contacts.payload, recent_direct_repeaters(key, device))
     return node_details({"event": "node_map", "data": data})
+
+
+def record_tracking_observation(key, tracker, point, received_at, *, battery_percent=None):
+    store = dashboard
+    if store is None:
+        return
+    try:
+        if point is None:
+            store.record_tracker_heard(tracker, received_at, battery_percent=battery_percent)
+        else:
+            store.record_tracker_position(tracker, point, ":".join(key))
+    except Exception as error:
+        # A SQLite write failure must not interrupt the radio's message receiver.
+        print(f"Could not save a tracking report: {type(error).__name__}", file=sys.stderr, flush=True)
+
+
+def track_meshtastic_packet(key, packet):
+    if not watched_trackers or (tracker := meshtastic_tracker_id(packet)) not in watched_trackers:
+        return
+    received_at = int(time())
+    report = meshtastic_position_report(packet, received_at)
+    decoded = packet.get("decoded")
+    telemetry = decoded.get("telemetry") if isinstance(decoded, dict) and decoded.get("portnum") == "TELEMETRY_APP" else None
+    metrics = telemetry.get("deviceMetrics") if isinstance(telemetry, dict) else None
+    battery = metrics.get("batteryLevel") if isinstance(metrics, dict) else None
+    record_tracking_observation(key, tracker, report[1] if report else None, received_at, battery_percent=battery)
+
+
+def track_meshcore_packet(key, payload):
+    node_key = payload.get("adv_key")
+    if not isinstance(node_key, str) or f"meshcore:{node_key.lower()}" not in watched_trackers:
+        return
+    received_at = payload.get("recv_time")
+    received_at = received_at if type(received_at) is int else int(time())
+    if report := meshcore_position_report(payload.get("payload"), node_key, received_at):
+        tracker, point = report
+        record_tracking_observation(key, tracker, point, received_at)
+
+
+async def discover_tracking_candidates(key):
+    async with locks.setdefault(key[1:], asyncio.Lock()):
+        if not connected(key):
+            raise ValueError("Connect this radio before finding trackers.")
+        device = radios[key]
+        if key[0] == "meshcore":
+            roster = recent_contact_roster(key, device)
+            if roster is None:
+                roster = await read_room_contacts(device)
+                remember_contact_roster(key, device, roster)
+            nodes = [(node_id, value.get("adv_name")) for node_id, value in roster.items() if isinstance(value, dict)]
+        else:
+            known = await asyncio.to_thread(device.scan_nodes)
+            nodes = [(node["id"], node.get("name")) for node in known["data"]["nodes"]]
+    candidates = []
+    for node_id, label in nodes:
+        try:
+            identifier = tracking_id(f"{key[0]}:{node_id}")
+        except ValueError:
+            continue
+        candidates.append({"id": identifier, "protocol": key[0], "node_id": node_id,
+                           "label": label.strip()[:80] if isinstance(label, str) and label.strip() else node_id[:12]})
+    return {"candidates": sorted(candidates, key=lambda node: (node["label"].casefold(), node["id"]))}
+
+
+async def seed_tracker_position(key, tracker):
+    # Use cache only for a last known pin while waiting for a live position report.
+    protocol, node_id = tracker.split(":", 1)
+    if protocol != key[0]:
+        return
+    received_at = int(time())
+    async with locks.setdefault(key[1:], asyncio.Lock()):
+        if not connected(key):
+            return
+        device = radios[key]
+        if protocol == "meshcore":
+            result = await asyncio.wait_for(device.commands.export_contact(bytes.fromhex(node_id)), 5)
+            report = (meshcore_position_report(result.payload.get("uri"), node_id, received_at)
+                      if result is not None and result.type == EventType.CONTACT_URI else None)
+            point = report[1] if report else None
+        else:
+            known = await asyncio.to_thread(device.scan_nodes)
+            node = next((node for node in known["data"]["nodes"] if node["id"] == node_id), None)
+            position = (node.get("details") or {}).get("position") if node else None
+            point = meshtastic_place(position)
+            if point is not None:
+                stamp = position.get("timestamp") or position.get("time")
+                known_time = type(stamp) is int and 946684800 <= stamp <= received_at
+                point.update(report_id=f"cache:{node_id}", timestamp=stamp if known_time else received_at,
+                             received_at=received_at, fix_time_known=known_time)
+    if point is not None:
+        await asyncio.to_thread(record_tracking_observation, key, tracker, {**point, "source": "cached"}, received_at)
+
+
+def tracking_request(request):
+    global watched_trackers
+    operation = request.get("op")
+    if operation == "discover":
+        if not request.get("radio"):
+            raise ValueError("Choose a connected radio to find trackers.")
+        work = asyncio.run_coroutine_threadsafe(discover_tracking_candidates(profile(request["radio"])), loop)
+        try:
+            return work.result(timeout=60)
+        except TimeoutError:
+            work.cancel()
+            raise ValueError("The radio took too long to list its nodes. Try Find trackers again.") from None
+    if operation not in {"save", "clear", "remove"}:
+        raise ValueError("Choose a tracker action.")
+    tracker = tracking_id(request.get("id"))
+    key = profile(request["radio"]) if operation == "save" and request.get("radio") else None
+    if operation in {"clear", "remove"} and request.get("confirm") is not True:
+        raise ValueError("Confirm before deleting tracker history.")
+    with tracking_preferences_lock:
+        if operation == "save":
+            new = tracker not in watched_trackers
+            dashboard.save_tracker(tracker, request.get("label"), request.get("stale_minutes", 15),
+                                   request.get("retention_days", 7))
+            watched_trackers = watched_trackers | {tracker}
+        elif operation == "remove":
+            dashboard.remove_tracker(tracker)
+            watched_trackers = watched_trackers - {tracker}
+        else:
+            dashboard.clear_tracker_history(tracker)
+    if operation == "save" and new and key and connected(key):
+        work = asyncio.run_coroutine_threadsafe(seed_tracker_position(key, tracker), loop)
+        try:
+            work.result(timeout=7)
+        except TimeoutError:
+            work.cancel()
+        except (OSError, RuntimeError, ValueError):
+            pass  # The watch is already saved. A valid position report can fill it later.
+    return {"ok": True}
+
+
+def recent_direct_repeaters(key, device):
+    route = direct_trace_routes.get(key)
+    if route is not None and route[0] is device and route[1] > monotonic():
+        return route[2]
+    direct_trace_routes.pop(key, None)
+    return ()
+
+
+async def trace_node_path(key, args):
+    destination = args.get("destination_id") if isinstance(args, dict) else None
+    meshcore = key[0] == "meshcore"
+    pattern = r"[0-9a-f]{64}" if meshcore else r"![0-9a-f]{8}"
+    if not isinstance(destination, str) or re.fullmatch(pattern, destination, re.IGNORECASE) is None:
+        raise ValueError("Choose a valid trace destination for this radio.")
+    device = await connect(key)
+    if meshcore:
+        contacts = recent_contact_roster(key, device)
+        outbound, inbound = await trace_meshcore(device, destination.lower(),
+                                                direct_repeaters=recent_direct_repeaters(key, device), contacts=contacts)
+    else:
+        cancelled = threading.Event()
+        try:
+            outbound, inbound = await asyncio.to_thread(trace_meshtastic, device, destination.lower(), cancel=cancelled)
+        finally:
+            cancelled.set()
+    if outbound:
+        outbound = [{"id": "self", "label": "This radio", "snr": None}, *outbound]
+    if inbound:
+        label = outbound[-1]["label"] if outbound else destination
+        inbound = [{"id": destination.lower(), "label": label, "snr": None}, *inbound]
+    return {"event": "trace_path", "data": {"outbound": outbound, "inbound": inbound}}
+
+
+async def room_action(key, action, args):
+    if key[0] != "meshcore":
+        raise ValueError("Choose a MeshCore radio to use room servers.")
+    room_key = room_public_key(args.get("room_key"))
+    admin_login = action == "room_admin_login"
+    admin_status = action == "room_admin_status"
+    admin_settings = action in ROOM_SETTINGS_ACTIONS
+    joining = action == "room_join"
+    text = args.get("password", "") if joining or admin_login else args.get("msg")
+    if not admin_status and not admin_settings:
+        validate_room_text(text, password=joining or admin_login)
+    if admin_login and not text:
+        raise ValueError("Enter the room's admin password.")
+    device = await connect(key)
+    sessions = room_sessions.setdefault(key, {})
+    session = sessions.get(room_key)
+    if admin_status or admin_settings:
+        if session is None or not session.is_admin:
+            raise ValueError("Sign in with this room's admin password first.")
+        await recover_meshcore_scope(device.commands, ":".join(key))
+        if admin_settings:
+            return await remote_room_settings(key, device, room_key, sessions, action, args)
+        status = await read_room_admin(device, room_key, session)
+        return {"event": "room_admin_status", "data": {"room_key": room_key, "room_name": session.room_name, **status}}
+    roster = recent_contact_roster(key, device)
+    if admin_login:
+        await recover_meshcore_scope(device.commands, ":".join(key))
+        sessions.pop(room_key, None)
+        signed_in = await verify_room_admin(device, room_key, text, roster=roster)
+        if session is not None:
+            signed_in = replace(signed_in, last_timestamp=session.last_timestamp, cli_clock=session.cli_clock)
+        session = sessions[room_key] = signed_in
+        return {"event": "room_admin_login", "data": {"room_key": room_key, "room_name": session.room_name,
+                                                      **room_access(session)}}
+    if not joining:
+        if session is None:
+            raise ValueError("Join the room before posting.")
+        if session.can_post is False:
+            raise ValueError("This room login is read-only.")
+    if not joining and (roster is None or room_key not in roster):
+        # A post addresses the destination by prefix, unlike the full-key login.
+        roster = await read_room_contacts(device)
+        remember_contact_roster(key, device, roster)
+        room_name = room_name_from_roster(roster, room_key)
+    else:
+        room_name = await validated_room_name(device, room_key, roster)
+    await recover_meshcore_scope(device.commands, ":".join(key))
+    data = {"room_key": room_key, "room_name": room_name}
+    if joining:
+        sessions.pop(room_key, None)
+        joined = await join_room(device, room_key, text, room_name=room_name)
+        if session is not None:
+            joined = replace(joined, last_timestamp=session.last_timestamp, cli_clock=session.cli_clock)
+        session = sessions[room_key] = joined
+        return {"event": "room_joined", "data": {**data, **room_access(session)}}
+    try:
+        sessions[room_key] = await post_to_room(device, room_key, text, session)
+    except RoomPostUnconfirmed:
+        sessions.pop(room_key, None)
+        raise
+    return {"event": "room_posted", "data": data}
+
+
+async def remote_room_settings(key, device, room_key, sessions, action, args):
+    # The SDK addresses CLI messages by the six-byte contact prefix. Check the roster
+    # and then ask that destination for its full public key before making any changes.
+    roster = recent_contact_roster(key, device)
+    if roster is None or room_key not in roster:
+        roster = await read_room_contacts(device)
+        remember_contact_roster(key, device, roster)
+    room_name_from_roster(roster, room_key)
+    await validated_room_name(device, room_key, roster)
+    session = sessions[room_key]
+    if session.last_timestamp and not session.cli_clock:
+        # The last post can have an app-assigned timestamp slightly ahead of the RTC.
+        # Let the companion clock pass it before asking firmware to send a CLI command.
+        try:
+            async with asyncio.timeout(8):
+                while await companion_clock(device) <= session.last_timestamp:
+                    await asyncio.sleep(0.25)
+        except TimeoutError:
+            raise RuntimeError("Wait for the radio clock to catch up to the last room post, then try again.") from None
+    deadline = asyncio.get_running_loop().time() + ROOM_SETTINGS_TIMEOUT
+
+    async def read_inbox(timeout):
+        with meshcore_inbox_log.checking(key, "room_admin"):
+            result = clean(await device.commands.get_msg(timeout=timeout))
+            meshcore_inbox_log.reply(key, result)
+        return result if isinstance(result, dict) else {}
+
+    async def retain_message(result):
+        result = await normalize_meshcore_message(key, device, result)
+        if dashboard is not None and not pending_meshcore_messages.get(key):
+            # Keep the endpoint lock until a journal write finishes, even if the HTTP
+            # caller times out. A retry must not save the same dequeued text twice.
+            write = asyncio.create_task(asyncio.to_thread(
+                dashboard.record_radio_result, ":".join(key), "get_msg", {}, result))
+            try:
+                await asyncio.shield(write)
+                return
+            except asyncio.CancelledError:
+                outcome, = await asyncio.gather(write, return_exceptions=True)
+                if isinstance(outcome, BaseException):
+                    pending_meshcore_messages.setdefault(key, deque()).append(result)
+                raise
+            except Exception as error:
+                print(f"Local dashboard history write failed: {type(error).__name__}", file=sys.stderr, flush=True)
+        pending_meshcore_messages.setdefault(key, deque()).append(result)
+
+    async def command(text):
+        sessions[room_key] = replace(session, cli_clock=True)
+        return await send_room_command(device, room_key, text, read_inbox, retain_message, deadline=deadline)
+
+    try:
+        identity = await command("get public.key")
+    except RoomCommandTimeout:
+        raise RuntimeError("The room server did not return its public key. Check the path and admin sign-in.") from None
+    if identity.strip().lower() != f"> {room_key}":
+        raise ValueError("The room server did not confirm the selected room's full public key.")
+    if action == "room_admin_settings":
+        event = action
+        data = await read_remote_room_settings(command)
+    else:
+        event = "room_admin_settings_saved"
+        data = await save_remote_room_settings(command, args.get("changes"))
+    session = sessions[room_key]
+    if name := data.get("name"):
+        session = sessions[room_key] = replace(session, room_name=name)
+    return {"event": event, "data": {"room_key": room_key, "room_name": session.room_name, **data}}
+
+
+def room_host_ports():
+    """List local USB ports without opening one."""
+    in_use = {key[1:] for key in (*tuple(radios), *tuple(connecting))} | set(connection_targets)
+    ports = []
+    for port in list_ports.comports():
+        if port.vid is None:
+            continue
+        try:
+            _, transport, address = profile(f"meshcore:usb:{port.device}")
+        except ValueError:
+            continue
+        ports.append({"address": address, "label": port.description or address,
+                      "in_use": (transport, address) in in_use})
+    return ports
+
+
+async def room_host_operation(operation, address, expected_key, changes):
+    _, transport, address = profile(f"meshcore:usb:{address}")
+    endpoint = transport, address
+    async with locks.setdefault(endpoint, asyncio.Lock()):
+        if endpoint in connection_targets or any(key[1:] == endpoint for key in (*radios, *connecting)):
+            raise ValueError("Disconnect the saved radio on this USB port before configuring the room server.")
+        if operation == "read":
+            function, args = read_room_host, (address,)
+        elif operation == "save":
+            function, args = configure_room_host, (address, expected_key, changes)
+        else:
+            function = {"announce": announce_room_host, "sync_clock": sync_room_host_clock}[operation]
+            args = address, expected_key
+        work = asyncio.create_task(asyncio.to_thread(function, *args))
+        try:
+            return await asyncio.shield(work)
+        except asyncio.CancelledError:
+            # Keep the port lock until the serial worker actually closes it.
+            await asyncio.gather(work, return_exceptions=True)
+            raise
 
 
 async def execute(key, action, args, *, background=False, resume=False):
@@ -764,10 +1208,14 @@ async def execute(key, action, args, *, background=False, resume=False):
             raise RemovedRadio()
         if background and skip_background_read(key):
             return {"skipped": True}
+        if action == "get_msg" and key[0] == "meshcore":
+            return await execute_meshcore_inbox(key, args, background)
         if action == "get_radio_settings":
             return await read_radio_settings(key)
         if action == "node_map":
             return await read_node_map(key)
+        if action == "trace_path":
+            return await trace_node_path(key, args)
         if action in {"get_lora_settings", "set_lora_settings"}:
             return await meshtastic_lora_settings(key, action, args)
         if action in {"get_meshtastic_device_config", "set_meshtastic_device_config"}:
@@ -796,26 +1244,67 @@ async def execute(key, action, args, *, background=False, resume=False):
                 raise ValueError("Choose a MeshCore radio to add this contact.")
             contact = parse_contact(**args)
             saved = await save_contact(await connect(key), contact)
+            contact_rosters.pop(key, None)
             result = {"event": "meshcore_contact", "data": saved}
+        elif action in ROOM_ACTIONS:
+            result = await room_action(key, action, args)
+            args = {} if action in {"room_join", "room_admin_login"} else args
         else:
             result = await execute_command(key, action, args)
-        if dashboard is None or not isinstance(result, dict) or "saved_message" in result:
-            # Meshtastic texts are journaled when they arrive.
-            return result
+        if action == "overview" and isinstance(result, dict) and diagnostics.sample_due(key):
+            diagnostics.record_sample(key, key[0], diagnostics_fields(result.get("get_stats_radio"), result.get("get_stats_core")))
+        return await save_action_result(key, action, args, result)
+
+
+async def execute_meshcore_inbox(key, args, background):
+    with meshcore_inbox_log.checking(key, "automatic" if background else "manual"):
         try:
-            return await asyncio.to_thread(dashboard.record_radio_result, ":".join(key), action, args, result)
-        except Exception as exc:
-            print(f"Local dashboard history write failed: {type(exc).__name__}", file=sys.stderr, flush=True)
-            return {**result, "dashboard_error": "The radio replied, but the shared dashboard data could not be saved."}
+            pending = pending_meshcore_messages.get(key)
+            if pending:
+                result = pending[0]
+                meshcore_inbox_log.record(key, "buffered_reply", event=result.get("event"))
+            else:
+                result = await execute_command(key, "get_msg", args)
+            is_message = isinstance(result, dict) and result.get("event") in {"contact_message", "channel_message"}
+            saved = await save_action_result(key, "get_msg", args, result)
+            if pending and (dashboard is None or "dashboard_error" not in saved):
+                pending.popleft()
+            if is_message:
+                if message := saved.get("saved_message"):
+                    meshcore_inbox_log.record(key, "journal_saved", id=message["id"])
+                elif "dashboard_error" in saved:
+                    meshcore_inbox_log.record(key, "journal_failed")
+                else:
+                    meshcore_inbox_log.record(key, "journal_no_entry", store_available=dashboard is not None)
+            return saved
+        except asyncio.CancelledError:
+            meshcore_inbox_log.record(key, "check_cancelled")
+            raise
+        except Exception as error:
+            meshcore_inbox_log.record(key, "check_failed", error=type(error).__name__)
+            raise
+
+
+async def save_action_result(key, action, args, result):
+    if dashboard is None or not isinstance(result, dict) or "saved_message" in result:
+        # Meshtastic texts are journaled when they arrive.
+        return result
+    try:
+        return await asyncio.to_thread(dashboard.record_radio_result, ":".join(key), action, args, result)
+    except Exception as exc:
+        print(f"Local dashboard history write failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return {**result, "dashboard_error": "The radio replied, but the shared dashboard data could not be saved."}
 
 
 async def remove_radio_profile(key):
     endpoint = key[1:]
     radio_id = ":".join(key)
     async with locks.setdefault(endpoint, asyncio.Lock()):
+        direct_trace_routes.pop(key, None)
         already_removed = await radio_was_removed(key)
         await asyncio.to_thread(dashboard.remove_profile, radio_id)
         if await radio_was_removed(key):
+            pending_meshcore_messages.pop(key, None)
             target = connection_targets.get(endpoint)
             if target is not None and target.key == key:
                 connection_targets.pop(endpoint)
@@ -825,6 +1314,7 @@ async def remove_radio_profile(key):
                 await close(key)
             except Exception as error:
                 print(f"Removed radio cleanup failed: {type(error).__name__}", file=sys.stderr, flush=True)
+            diagnostics.forget(key)
             if not already_removed:
                 record_connection_event(key, "removed")
         return await asyncio.to_thread(dashboard.snapshot)
@@ -1143,6 +1633,8 @@ async def execute_command(key, action, args):
         method = getattr(device.commands, name)
         inspect.signature(method).bind(**params)
         result = clean(await method(**params))
+        if key[0] == "meshcore" and name == "get_msg":
+            meshcore_inbox_log.reply(key, result)
         if not isinstance(result, dict):
             # Some readings, such as get_path_hash_mode, return a bare value instead of an event.
             result = {"event": name.removeprefix("get_"), "data": {name.removeprefix("get_"): result}}
@@ -1169,8 +1661,28 @@ async def execute_command(key, action, args):
                     raise ValueError(f"Slot {index} is no longer empty. Choose another slot.")
             if args.get("channel_secret"):
                 args["channel_secret"] = bytes.fromhex(args["channel_secret"])
+    if key[0] == "meshcore" and action == "get_msg":
+        # A late management reply can arrive even after a browser timeout or restart.
+        result = await run(action, args)
+        for _ in range(8):
+            if room_command_reply(result) is None:
+                return await normalize_meshcore_message(key, device, result)
+            meshcore_inbox_log.record(key, "room_reply_filtered")
+            result = await run(action, args)
+        if room_command_reply(result) is not None:
+            meshcore_inbox_log.record(key, "room_reply_filtered")
+            return {"event": "no_more_messages", "data": {}}
+        return await normalize_meshcore_message(key, device, result)
     result = await run(action, args)
-    if key[0] == "meshcore" and action == "get_msg" and result.get("event") in {"channel_message", "contact_message"}:
+    if key[0] == "meshcore" and action == "get_contacts" and not args.get("lastmod"):
+        remember_contact_roster(key, device, result.get("data") if result.get("event") == "contacts" else None)
+    if key[0] == "meshcore" and action == "remove_contact":
+        contact_rosters.pop(key, None)
+    return result
+
+
+async def normalize_meshcore_message(key, device, result):
+    if result.get("event") in {"channel_message", "contact_message"}:
         data = result["data"]
         # The SDK already decoded the hash count. 0xff identifies a direct route without a count.
         length = data.get("path_len")
@@ -1178,6 +1690,8 @@ async def execute_command(key, action, args):
             data["directRoute"] = True
         elif type(length) is int and 0 <= length <= 63:
             data["hops"] = length
+        if result["event"] == "contact_message":
+            data.update(await room_post_fields(device, data, room_sessions.get(key, {})))
     return result
 
 
@@ -1261,6 +1775,17 @@ def validated_preferences(values):
             radio = ":".join(profile(key.removeprefix("radio.dashboard.listen.")))
             if value in ("true", "false"):
                 result["radio.dashboard.listen." + radio] = value
+        elif key == "radio.dashboard.operatorVisibleRadios":
+            try:
+                ids = json.loads(value)
+                if not isinstance(ids, list) or any(not isinstance(radio, str) for radio in ids):
+                    raise ValueError
+                radios = list(dict.fromkeys(":".join(profile(radio)) for radio in ids))
+            except (TypeError, ValueError):
+                raise ValueError("Choose valid radio IDs to show in Operator Mode.") from None
+            if len(radios) > 6:
+                raise ValueError("Choose up to six radios to show in Operator Mode.")
+            result[key] = json.dumps(radios, separators=(",", ":"))
         elif key.startswith("radio.dashboard.operatorConversation."):
             radio = ":".join(profile(key.removeprefix("radio.dashboard.operatorConversation.")))
             saved = json.loads(value)
@@ -1285,6 +1810,9 @@ def legacy_inbox(history):
         if not isinstance(item.get("text"), str) or type(item.get("time")) not in (int, float):
             continue
         message = {"text": item["text"], "time": item["time"]}
+        logged_at = item.get("loggedAt")
+        if type(logged_at) in (int, float) and 0 < logged_at <= 8_640_000_000_000_000:
+            message["loggedAt"] = logged_at
         for key in ("id", "peer"):
             if isinstance(item.get(key), str):
                 message[key] = item[key]
@@ -1420,12 +1948,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(updates.check())
             except UpdateError as error:
                 return self.reply({"error": str(error)}, 503)
+        if parsed.path == "/api/room-host/ports":
+            try:
+                return self.reply({"ports": room_host_ports()})
+            except OSError:
+                return self.reply({"error": "The computer could not list its USB ports."}, 503)
         if parsed.path == "/api/dashboard-state":
             try:
                 since = parse_qs(parsed.query).get("since", [None])[0]
                 return self.reply(dashboard.snapshot(int(since) if since is not None else None))
             except (ValueError, TypeError):
                 return self.reply({"error": "Invalid dashboard revision."}, 400)
+        if parsed.path == "/api/tracking":
+            raw_hours = parse_qs(parsed.query).get("hours", ["24"])[0]
+            if raw_hours not in {"1", "24", "168"}:
+                return self.reply({"error": "Choose a tracking range of 1 hour, 24 hours, or 7 days."}, 400)
+            tracking = dashboard.tracking_snapshot(int(raw_hours))
+            tracking["connected_receivers"] = [":".join(key) for key in tuple(radios) if connected(key)]
+            return self.reply(tracking)
         if parsed.path == "/api/connection-history":
             radio = parse_qs(parsed.query).get("radio", [None])[0]
             try:
@@ -1441,6 +1981,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"samples": dashboard.telemetry_history(radio, minutes)})
             except ValueError as error:
                 return self.reply({"error": str(error)}, 400)
+        if parsed.path == "/api/diagnostics":
+            try:
+                key = profile(active_profile(parse_qs(parsed.query).get("radio", [None])[0]))
+            except ValueError as exc:
+                return self.reply({"error": str(exc)}, 400)
+            with updates.operation() as allowed:
+                if not allowed:
+                    return self.reply({"error": "The dashboard is restarting. Try again shortly."}, 503)
+                work = asyncio.run_coroutine_threadsafe(read_radio_diagnostics(key), loop)
+                try:
+                    return self.reply(work.result(timeout=6))
+                except TimeoutError:
+                    work.cancel()
+                    return self.reply({"connected": connected(key), **diagnostics.snapshot(key),
+                                       "error": "Radio statistics could not be refreshed."})
         if parsed.path == "/api/channel-library":
             try:
                 radio = active_profile(parse_qs(parsed.query).get("radio", [None])[0])
@@ -1507,7 +2062,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"accepted": True}, 202)
             except (AttributeError, ValueError, UpdateError) as error:
                 return self.reply({"error": str(error)}, 400)
-        if self.path not in {"/api/action", "/api/dashboard-state"}:
+        if self.path not in {"/api/action", "/api/dashboard-state", "/api/room-host", "/api/tracking"}:
             return self.reply({"error": "Route unavailable."}, 404)
         length_limit = 32 * 1024 * 1024 if self.path == "/api/dashboard-state" else 8192
         try:
@@ -1524,6 +2079,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def apply_request(self, request):
         try:
+            if self.path == "/api/tracking":
+                return self.reply(tracking_request(request))
+            if self.path == "/api/room-host":
+                operation = request.get("operation")
+                if operation not in ("read", "save", "announce", "sync_clock"):
+                    raise ValueError("Choose a room server setup action.")
+                if operation != "read" and request.get("confirm") is not True:
+                    raise ValueError("Confirm the room server action before continuing.")
+                expected_key = room_public_key(request.get("expected_key")) if operation != "read" else None
+                changes = request.get("changes", {})
+                if operation == "save" and not isinstance(changes, dict):
+                    raise ValueError("Choose the room settings you want to save.")
+                work = asyncio.run_coroutine_threadsafe(
+                    room_host_operation(operation, request.get("address"), expected_key, changes), loop)
+                try:
+                    return self.reply(work.result(timeout=ROOM_REQUEST_TIMEOUT))
+                except TimeoutError:
+                    work.cancel()
+                    return self.reply({"error": "The room server did not confirm the request. Read the host before retrying."}, 504)
             if self.path == "/api/dashboard-state":
                 if request.get("op") == "remove_profile":
                     if request.get("confirm") is not True:
@@ -1542,7 +2116,8 @@ class Handler(BaseHTTPRequestHandler):
             if background and action not in BACKGROUND_ACTIONS:
                 raise ValueError("Only overview, inbox, settings, and map reads can run in the background.")
             key = profile(active_profile(request.get("radio")))
-            transmits = (action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ
+            transmits = (action == "trace_path" or action in ROOM_ACTIONS
+                         or ((action in ACTIONS or action in MESHTASTIC_ACTIONS) and action not in READ))
             changes_radio = action in {
                 "load_library_channel", "unload_library_channel", "set_lora_settings", "set_meshtastic_device_config",
                 "import_meshcore_contact", "set_editable_settings",
@@ -1552,7 +2127,10 @@ class Handler(BaseHTTPRequestHandler):
             work = asyncio.run_coroutine_threadsafe(execute(key, action, args, background=background, resume=resume),
                                                     loop)
             try:
-                result = work.result(timeout=CHANNEL_SCAN_TIMEOUT if action == "scan_channel_library" else REQUEST_TIMEOUT)
+                timeout = (ROOM_REQUEST_TIMEOUT + ROOM_SETTINGS_TIMEOUT if action in ROOM_SETTINGS_ACTIONS else
+                           ROOM_REQUEST_TIMEOUT if action in ROOM_ACTIONS else
+                           CHANNEL_SCAN_TIMEOUT if action == "scan_channel_library" else REQUEST_TIMEOUT)
+                result = work.result(timeout=timeout)
             except TimeoutError:
                 work.cancel()
                 return self.reply({"error": timed_out(key, action)}, 504)
@@ -1567,7 +2145,7 @@ def timed_out(key, action):
         # Its close goes on waiting for its turn.
         return ("The radio is busy with another request, such as a channel library scan, and disconnects as soon as "
                 "that finishes.")
-    if action == "set_editable_settings":
+    if action in {"set_editable_settings", "room_admin_save_settings"}:
         return "The radio has not confirmed the save yet. Wait a moment, then read its settings before retrying."
     # This runs on the request's thread while the radio loop adds and removes connections, so look at a copy.
     if any(other[1:] == key[1:] for other in tuple(connecting)):
@@ -1608,10 +2186,11 @@ class DashboardServer(ThreadingHTTPServer):
 
 
 def run_server():
-    global dashboard, updates, token
+    global dashboard, updates, token, watched_trackers
     make_private_dir(DATA_DIR)
     token = api_token(DATA_DIR)
     dashboard = DashboardStore(DATA_DIR / "dashboard.sqlite3")
+    watched_trackers = frozenset(dashboard.tracking_ids())
     match_folder_owner(DATA_DIR / "dashboard.sqlite3")
     # Stop the same way on SIGTERM (launcher, docker stop) as on Ctrl+C, so radios disconnect cleanly.
     signal.signal(signal.SIGTERM, signal.default_int_handler)

@@ -414,6 +414,10 @@ checks that it answers.
 
 ### Publish a release
 
+Use a separate checkout of the [public release repository](https://github.com/rforesyth-alt/mesh-radio-dashboard).
+Its `origin` is the destination for the release tag below. The private
+development repository can run CI and package checks.
+
 1. Set `VERSION` to the new version, such as `1.3.1`, and commit it.
 2. Tag the commit and push the tag:
    `git tag v1.3.1 && git push origin v1.3.1`

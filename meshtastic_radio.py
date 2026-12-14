@@ -3,6 +3,7 @@
 from asyncio import all_tasks, current_task, get_running_loop, wait, wait_for
 from base64 import b64decode
 from binascii import Error as Base64Error
+from collections import deque
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from hashlib import sha256
@@ -23,6 +24,7 @@ from pubsub import pub
 
 # Received texts are saved when they arrive. The queue only feeds "Read next inbox message".
 QUEUE_LIMIT = 500
+PENDING_DIAGNOSTICS_LIMIT = 64
 LOGGER = logging.getLogger(__name__)
 # Bluetooth setup, from the first scan to the radio's settings, has this many seconds. That leaves room for the scans
 # the library and bleak make, and for a radio with many nodes (radios tested on macOS took 14-26 s), and still ends
@@ -432,10 +434,12 @@ class _PendingText:
 class MeshtasticRadio:
     _last_packet_signal = (None, None)
 
-    def __init__(self, transport, address, on_message=None, *, messages=None):
+    def __init__(self, transport, address, on_message=None, *, messages=None, on_packet=None):
         self.transport, self.address = transport, address
         self.messages = Queue() if messages is None else messages
         self.on_message = on_message
+        self.on_packet = on_packet
+        self._pending_packets = deque(maxlen=PENDING_DIAGNOSTICS_LIMIT)
         self.interface = None
         pub.subscribe(self.receive, "meshtastic.receive.text")
         pub.subscribe(self._receive_packet_signal, "meshtastic.receive")
@@ -446,6 +450,9 @@ class MeshtasticRadio:
             else:
                 self.interface = open_interface(DashboardBLEInterface, self._attach_interface,
                                                 address=address, timeout=20)
+            if self.on_packet is not None:
+                # Keep deferred diagnostics on the same publishing thread as live packets.
+                publishingThread.queueWork(self._flush_pending_packets)
         except Exception as error:
             self._unsubscribe_packets()
             problem = connection_problem(transport, address, error)
@@ -504,21 +511,44 @@ class MeshtasticRadio:
         return event("nearby_nodes", nodes=nodes)
 
     def _receive_packet_signal(self, packet, interface):
-        if interface is not self.interface:
+        if self.interface is None or interface is not self.interface or packet.get("viaMqtt"):
             return
-        # Older firmware can omit the transport. The SDK omits default RSSI values from its packet dictionary.
-        rssi = packet.get("rxRssi")
-        if type(rssi) is not int or rssi == 0 or packet.get("viaMqtt"):
-            return
+        # Older firmware can omit the transport, which defaults to LoRa.
         transport = packet.get("transportMechanism", "TRANSPORT_LORA")
         if transport not in ("TRANSPORT_LORA", "TRANSPORT_LORA_ALT1", "TRANSPORT_LORA_ALT2", "TRANSPORT_LORA_ALT3"):
             return
         local = getattr(getattr(interface, "myInfo", None), "my_node_num", None)
         sender = packet.get("from")
-        if local is None or type(sender) is not int or sender <= 0 or sender == local:
+        if type(sender) is not int or sender <= 0:
             return
-        snr = packet.get("rxSnr")
-        self._last_packet_signal = (rssi, snr if type(snr) in (int, float) and isfinite(snr) else None)
+        if local is None:
+            if self.on_packet is not None:
+                self._pending_packets.append(packet)
+            return
+        if self._pending_packets:
+            self._flush_pending_packets()
+        if sender != local:
+            self._record_received_packet(packet)
+
+    def _flush_pending_packets(self):
+        local = getattr(getattr(self.interface, "myInfo", None), "my_node_num", None)
+        if local is not None:
+            while self._pending_packets:
+                packet = self._pending_packets.popleft()
+                if packet["from"] != local:
+                    self._record_received_packet(packet)
+
+    def _record_received_packet(self, packet):
+        # Keep the last measured signal when the SDK omits RSSI on a packet.
+        rssi = packet.get("rxRssi")
+        if type(rssi) is int and rssi != 0:
+            snr = packet.get("rxSnr")
+            self._last_packet_signal = (rssi, snr if type(snr) in (int, float) and isfinite(snr) else None)
+        if self.on_packet is not None:
+            try:
+                self.on_packet(packet)
+            except Exception as error:
+                LOGGER.warning("Could not record Meshtastic packet diagnostics (%s)", type(error).__name__)
 
     def receive(self, packet, interface):
         if interface is not self.interface:

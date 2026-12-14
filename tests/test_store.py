@@ -49,6 +49,21 @@ class StoreTest(unittest.TestCase):
         self.assertTrue(response["saved_message"]["out"])
         self.assertEqual(self.messages()[0]["text"], "hello")
 
+    def test_local_message_order_is_independent_of_reported_timestamp(self):
+        day = 86_400
+        now = 1_797_171_800
+        with patch("dashboard_store.time.time_ns", side_effect=[(now + offset) * 10**9 for offset in range(4)]):
+            self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(0, "future clock", now + day * 2))
+            self.store.record_radio_result(RADIO, "send_chan_msg", {"chan": 0, "msg": "local reply"},
+                                           {"event": "command_ok", "data": {}})
+            self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(0, "past clock", now - day))
+            self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(0, "no clock", None))
+        messages = self.messages()
+        self.assertEqual([m["text"] for m in messages], ["future clock", "local reply", "past clock", "no clock"])
+        self.assertEqual([m["loggedAt"] for m in messages], [(now + offset) * 1000 for offset in range(4)])
+        self.assertEqual([m["time"] for m in messages],
+                         [(now + day * 2) * 1000, (now + 1) * 1000, (now - day) * 1000, (now + 3) * 1000])
+
     def test_slot_holding_a_new_channel_archives_the_old_conversation(self):
         self.store.record_radio_result(RADIO, "get_channel", {"channel_idx": 1}, channel_info(1, "#bayarea"))
         self.store.record_radio_result(RADIO, "get_msg", {}, channel_message(1, "Ann: old news", 1700000000))

@@ -114,9 +114,10 @@ class NodeMapPageTest(unittest.TestCase):
         for method in ("bindTooltip", "setContent", "setPopupContent", "insertAdjacentHTML", "outerHTML"):
             self.assertNotIn(method, PAGE)
         icons = re.findall(r"L\.divIcon\(\{([^}]*)\}\)", PAGE)
-        self.assertEqual(len(icons), 2)
-        # Marker icons have no content; the ring label is an element filled with textContent.
-        self.assertEqual([re.findall(r"\bhtml:(\w+)", options) for options in icons], [[], ["label"]])
+        # Ring labels and hop numbers are elements filled with textContent.
+        self.assertEqual([re.findall(r"\bhtml:(\w+)", options) for options in icons], [[], ["label"], ["number"]])
+        self.assertIn("number.textContent=index+1;", function("drawNodeTrace"))
+        self.assertIn("name.textContent=hop.label;", function("renderNodeTracePanel"))
 
     def test_map_view_rules(self):
         draw = function("drawNodeMap")

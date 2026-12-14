@@ -13,15 +13,17 @@ INVALID_CONTACT = "Paste a MeshCore contact link or a full 64-digit hexadecimal 
 COMPANION_ONLY = "Choose a MeshCore companion contact for direct messages."
 
 
-def signed_contact(uri):
-    # Exported contact cards use a flood advert. The path, if present, precedes its payload.
-    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}){103,198}", uri):
-        raise ValueError(INVALID_CONTACT)
-    packet = bytes.fromhex(uri)
-    hash_size = (packet[1] >> 6) + 1
-    path_bytes = (packet[1] & 63) * hash_size
-    payload = packet[2 + path_bytes:]
-    if packet[0] != 0x11 or hash_size > 3 or path_bytes > 64 or not 101 <= len(payload) <= 132:
+def verified_advert_payload(packet):
+    """Read an advert's signed payload independently of its relay header and path."""
+    if not 103 <= len(packet) <= 202 or packet[0] >> 2 != 4:
+        raise ValueError("This link has an invalid MeshCore contact card.")
+    # Scoped floods and scoped direct routes carry two transport codes before path length.
+    path_offset = 5 if (packet[0] & 3) in (0, 3) else 1
+    encoded_path = packet[path_offset]
+    hash_size = (encoded_path >> 6) + 1
+    path_bytes = (encoded_path & 63) * hash_size
+    payload = packet[path_offset + 1 + path_bytes:]
+    if hash_size > 3 or path_bytes > 64 or not 101 <= len(payload) <= 132:
         raise ValueError("This link has an invalid MeshCore contact card.")
 
     public_key, app_data = payload[:32], payload[100:]
@@ -32,6 +34,18 @@ def signed_contact(uri):
         eddsa.new(identity, "rfc8032").verify(payload[:36] + app_data, payload[36:100])
     except ValueError:
         raise ValueError("This MeshCore contact card has an invalid signature.") from None
+    return payload
+
+
+def signed_contact(uri):
+    # A shared contact card specifically uses an unscoped flood advert.
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}){103,198}", uri):
+        raise ValueError(INVALID_CONTACT)
+    packet = bytes.fromhex(uri)
+    if packet[0] != 0x11:
+        raise ValueError("This link has an invalid MeshCore contact card.")
+    payload = verified_advert_payload(packet)
+    public_key, app_data = payload[:32], payload[100:]
     flags = app_data[0]
     if flags & 0x0F != COMPANION:
         raise ValueError(COMPANION_ONLY)
