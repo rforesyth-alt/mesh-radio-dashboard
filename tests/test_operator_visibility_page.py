@@ -29,6 +29,51 @@ class OperatorVisibilityTest(unittest.TestCase):
         """)
         self.assertEqual(selections, [list("abcdef"), [], list("heagfb")])
 
+    def test_chooser_status_tracks_each_radio(self):
+        states = self.evaluate(["setIndicator", "updateOperatorChoiceStatuses"], """
+            const badges=['a','b','c'].map(radio=>({dataset:{radio}}));
+            const operatorRadioChoices={querySelectorAll:()=>badges};
+            const radioConnections=new Map([['b',false],['a',true]]);
+            function snapshot(){
+                updateOperatorChoiceStatuses();
+                return badges.map(b=>[b.textContent,b.dataset.tone]);
+            }
+            const initial=snapshot();
+            radioConnections.set('a',false);
+            radioConnections.set('b',true);
+            console.log(JSON.stringify([initial,snapshot()]));
+        """)
+        connected, disconnected = ["Connected", "good"], ["Disconnected", "bad"]
+        unknown = ["Status unknown", "neutral"]
+        self.assertEqual(states, [[connected, disconnected, unknown], [disconnected, connected, unknown]])
+
+    def test_chooser_presets_handle_status_changes_and_keep_custom_choices(self):
+        selections = self.evaluate(["updateOperatorRadioChoices"], """
+            const choices='abcdefgh'.split('').map(value=>({value,checked:false}));
+            const operatorPanelLimit=6;
+            const operatorRadioChoices={querySelectorAll:()=>choices};
+            const operatorRadioPreset={value:'connected'};
+            const radioConnections=new Map([['b',true],['h',true],['c',false]]);
+            const count={};
+            const $=()=>count;
+            function snapshot(){
+                updateOperatorRadioChoices();
+                return choices.filter(input=>input.checked).map(input=>input.value).join('');
+            }
+            const results=[snapshot()];
+            radioConnections.set('b',false);
+            results.push(snapshot());
+            operatorRadioPreset.value='saved';
+            results.push(snapshot());
+            operatorRadioPreset.value='custom';
+            choices[0].checked=false;
+            choices[7].checked=true;
+            radioConnections.set('a',true);
+            results.push(snapshot());
+            console.log(JSON.stringify(results));
+        """)
+        self.assertEqual(selections, ["bh", "h", "abcdef", "bcdefh"])
+
     def test_hidden_panel_cannot_mark_a_message_seen(self):
         seen = self.evaluate(["operatorShowsMessage"], """
             const operatorPanels=new Map();
@@ -46,3 +91,22 @@ class OperatorVisibilityTest(unittest.TestCase):
             console.log(JSON.stringify([hidden,visible,syncHidden]));
         """)
         self.assertEqual(seen, [False, True, False])
+
+    def test_channel_use_display_preserves_raw_percentage(self):
+        results = self.evaluate(["updateOperatorReadings", "overviewMetrics", "overviewLoRaReadings",
+                                 "formatOverviewReading", "channelUseTone", "setIndicator"], """
+            const id='meshtastic:test', overviewByRadio=new Map();
+            const document={createElement:()=>({dataset:{}})};
+            const readingTone=()=>'neutral', operationsTime=()=>'now';
+            const responseNumbers={format:String};
+            const readings={replaceChildren(badge){this.badge=badge}, append(){}};
+            const pane={profile:{id},readings};
+            console.log(JSON.stringify([2.1366668,0,9.96].map(channel_utilization=>{
+                const radio=Object.freeze({channel_utilization});
+                overviewByRadio.set(id,{data:{get_stats_radio:{data:radio}},battery:{},checkedAt:new Date()});
+                updateOperatorReadings(pane);
+                return [readings.badge.textContent,radio.channel_utilization];
+            })));
+        """)
+        self.assertEqual(results, [["Channel use 2.1%", 2.1366668], ["Channel use 0.0%", 0],
+                                   ["Channel use 10.0%", 9.96]])

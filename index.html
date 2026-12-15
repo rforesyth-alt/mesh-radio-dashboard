@@ -606,6 +606,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem;margin:0}
 #operatorRadioChoices{min-width:0;max-height:42vh;overflow:auto;padding:6px 10px;margin:10px 0;border:1px solid var(--line);border-radius:7px}
 #operatorRadioChoices legend{padding:0 4px}
 .operator-radio-choice{display:flex;align-items:center;min-height:44px;gap:8px;padding:4px;overflow-wrap:anywhere}
+.operator-radio-choice .status{margin-left:auto;flex:none}
 .operator-radio-choice input{flex:none;accent-color:var(--accent)}
 .operator-radio-choice:has(input:disabled){color:var(--muted)}
 #operatorRadioDialog form>.row{justify-content:flex-end;margin-top:12px}
@@ -1769,6 +1770,13 @@ main{padding-block:18px}
   <form id="operatorRadioForm">
     <h2 id="operatorRadioTitle">Choose Operator Mode radios</h2>
     <p class="muted">Show up to six radio panels. Hidden radios stay connected.</p>
+    <label>Radio selection
+      <select id="operatorRadioPreset">
+        <option value="connected">All connected radios</option>
+        <option value="saved">All saved radios</option>
+        <option value="custom">Custom selection</option>
+      </select>
+    </label>
     <fieldset id="operatorRadioChoices"><legend>Visible radios</legend></fieldset>
     <p id="operatorRadioCount" class="muted" role="status"></p>
     <label class="operator-radio-choice" for="operatorRadioReceiveAll">
@@ -3640,7 +3648,7 @@ function overviewLoRaReadings(data,saved={}){
 function formatOverviewReading(value,unit,estimated=false){
   return Number.isFinite(value)?(estimated?'≈':'')+responseNumbers.format(value)+unit:'—';
 }
-function overviewMetrics(snapshot,meshcore){
+function overviewMetrics(snapshot,meshcore,formatChannelUse=formatOverviewReading){
   if(!snapshot)return [];
   const {data,battery}=snapshot,metrics=[];
   if(Number.isFinite(battery.percent)){
@@ -3651,8 +3659,9 @@ function overviewMetrics(snapshot,meshcore){
   }
   const system=data.get_stats_core?.data||{};
   const [signal,usage]=overviewLoRaReadings(data);
-  for(const [label,value,unit,tone] of [signal,usage]){
-    if(tone!=='neutral')metrics.push([label,formatOverviewReading(value,unit),tone]);
+  for(const [reading,format] of [[signal,formatOverviewReading],[usage,formatChannelUse]]){
+    const [label,value,unit,tone]=reading;
+    if(tone!=='neutral')metrics.push([label,format(value,unit),tone]);
   }
   if(meshcore){
     const free=storageFreePercent(data);
@@ -7349,6 +7358,7 @@ const operatorPageSize=60;
 const operatorPanelLimit=6;
 const operatorRadioDialog=$('operatorRadioDialog');
 const operatorRadioChoices=$('operatorRadioChoices');
+const operatorRadioPreset=$('operatorRadioPreset');
 let operatorVisibleRadios=readOperatorRadioPreference(localStorage.getItem(operatorVisibleRadiosPreference));
 let operatorRadioSelectionPending=null;
 let operatorReturnTab='Overview';
@@ -7375,8 +7385,24 @@ function updateOperatorLayoutSummary(){
   if(notice.textContent!==background)notice.textContent=background;
   notice.hidden=!hidden.length;
 }
+function updateOperatorChoiceStatuses(){
+  for(const badge of operatorRadioChoices.querySelectorAll('.status')){
+    const connected=radioConnections.get(badge.dataset.radio);
+    if(connected===true)setIndicator(badge,'Connected','good');
+    else if(connected===false)setIndicator(badge,'Disconnected','bad');
+    else setIndicator(badge,'Status unknown','neutral');
+  }
+}
 function updateOperatorRadioChoices(){
   const choices=[...operatorRadioChoices.querySelectorAll('input')];
+  const preset=operatorRadioPreset.value;
+  if(preset!=='custom'){
+    let remaining=operatorPanelLimit;
+    for(const input of choices){
+      input.checked=remaining>0&&(preset==='saved'||radioConnections.get(input.value)===true);
+      if(input.checked)remaining--;
+    }
+  }
   const count=choices.filter(input=>input.checked).length;
   const limit=Math.min(choices.length,operatorPanelLimit);
   for(const input of choices)input.disabled=!input.checked&&count>=limit;
@@ -7384,22 +7410,30 @@ function updateOperatorRadioChoices(){
     (count===operatorPanelLimit&&choices.length>operatorPanelLimit?' · Uncheck a radio to choose another.':'');
 }
 $('operatorChooseRadios').onclick=()=>{
-  const visible=new Set(visibleOperatorRadioIds());
+  operatorRadioPreset.value='connected';
   const rows=profiles.map(({id})=>{
     const label=document.createElement('label'), input=document.createElement('input');
     input.type='checkbox';
     input.value=id;
-    input.checked=visible.has(id);
     label.className='operator-radio-choice';
-    label.append(input,radioOptionText(id));
+    const badge=document.createElement('span');
+    badge.className='status';
+    badge.dataset.radio=id;
+    label.append(input,radioOptionText(id),badge);
     return label;
   });
   operatorRadioChoices.replaceChildren(operatorRadioChoices.querySelector('legend'),...rows);
   $('operatorRadioReceiveAll').checked=$('receiveFromBoth').checked;
   updateOperatorRadioChoices();
+  updateOperatorChoiceStatuses();
   operatorRadioDialog.showModal();
+  refreshRadioStatuses();
 };
-operatorRadioChoices.onchange=updateOperatorRadioChoices;
+operatorRadioPreset.onchange=updateOperatorRadioChoices;
+operatorRadioChoices.onchange=()=>{
+  operatorRadioPreset.value='custom';
+  updateOperatorRadioChoices();
+};
 $('operatorRadioCancel').onclick=()=>operatorRadioDialog.close();
 $('operatorRadioForm').onsubmit=event=>{
   event.preventDefault();
@@ -7475,7 +7509,7 @@ function updateOperatorReadings(pane){
   if(snapshot===pane.readingsSnapshot)return;
   pane.readingsSnapshot=snapshot;
   const labels={'Battery':'Battery','Last LoRa RSSI':'LoRa','Channel use':'Channel use'};
-  const metrics=overviewMetrics(snapshot,id.startsWith('meshcore:')).filter(([label])=>Object.hasOwn(labels,label));
+  const metrics=overviewMetrics(snapshot,id.startsWith('meshcore:'),value=>value.toFixed(1)+'%').filter(([label])=>Object.hasOwn(labels,label));
   pane.readings.hidden=!metrics.length;
   pane.readings.replaceChildren(...metrics.map(([label,value,tone])=>{
     const badge=document.createElement('span');
@@ -7529,6 +7563,10 @@ function updateOperatorTraffic(pane,messages){
 function updateOperatorStatuses(){
   if(selected!=='Operator Mode')return;
   updateOperatorLayoutSummary();
+  if(operatorRadioDialog.open){
+    updateOperatorChoiceStatuses();
+    updateOperatorRadioChoices();
+  }
   for(const pane of operatorPanels.values()){
     if(pane.card.hidden)continue;
     updateOperatorName(pane);

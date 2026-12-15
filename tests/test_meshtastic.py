@@ -698,6 +698,8 @@ class BluetoothTimeLimitTest(unittest.TestCase):
         self.assertFalse(reader.is_alive())
         self.assertIsInstance(outcome[0], TimeoutError)
         for task in asyncio.all_tasks(client._eventLoop):
+            # The forced stop closed the loop before this read could start.
+            task.get_coro().close()
             task._log_destroy_pending = False  # This test leaves it on the closed loop on purpose.
 
     def test_cleanup_after_the_setup_deadline_still_disconnects(self):
