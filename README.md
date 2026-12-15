@@ -1,8 +1,14 @@
 # Mesh Radio Tool
 
-Use MeshCore and Meshtastic companion radios over Bluetooth or USB serial on
-Windows, macOS, and Linux, or in Docker on a Linux host. The dashboard runs on
-your computer and opens in your browser.
+[Mesh Radio Tool](https://meshradiotool.com/) is a free, local desktop dashboard
+for MeshCore and Meshtastic companion radios. Read messages, map nearby nodes
+and check signal quality without switching apps. In **Operator Mode**, keep up
+to six radio panels side by side, each with its own conversation and reply box.
+The two networks stay separate.
+
+Connect over USB serial or Bluetooth on Windows, macOS or Linux. The dashboard
+runs on your computer and opens in your browser. You can also run it in Docker
+on a Linux host.
 
 ## Download
 
@@ -22,6 +28,10 @@ offline once extracted.
 
 `SHA256SUMS.txt` in each release lists the checksum of every download in
 the table.
+
+See how to use [Mesh Radio Tool with Meshtastic](https://meshradiotool.com/meshtastic-dashboard)
+or [with MeshCore](https://meshradiotool.com/meshcore-dashboard), or
+[compare the two networks](https://meshradiotool.com/meshcore-vs-meshtastic).
 
 Read the [Mesh Radio Tool User Guide](USER-GUIDE.md) for setup and instructions
 for each dashboard page. In an extracted download, open **User Guide.html**
