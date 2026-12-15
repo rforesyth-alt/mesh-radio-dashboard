@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Push a tag such as v1.3.0 (matching VERSION) to publish the downloads.
-# Run it by hand to build and test everything without publishing.
+# One-time recovery run for the existing v1.4.3 tag on macos-26.
 name: Release
 
 on:
-  push:
-    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+  RELEASE_TAG: v1.4.3
 
 jobs:
   version:
@@ -28,13 +25,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: refs/tags/v1.4.3
       - id: read
         name: Read VERSION and compare it with the tag
         run: |
           version=$(tr -d '\r\n' < VERSION)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$PUBLISH" = "true" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match VERSION $version."
+          if [ "$RELEASE_TAG" != "v$version" ] || [ "$(git rev-parse HEAD)" != "6b5463c1ac053e079f72916f73c5b3f39cbd751f" ]; then
+            echo "::error::The checked-out commit or version does not match the existing v1.4.3 release tag."
             exit 1
           fi
 
@@ -54,6 +52,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: refs/tags/v1.4.3
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -80,7 +79,7 @@ jobs:
       matrix:
         include:
           - { target: windows-x64, os: windows-2025 }
-          - { target: macos-arm64, os: macos-15 }
+          - { target: macos-arm64, os: macos-26 }
           - { target: linux-x64, os: ubuntu-24.04 }
           - { target: linux-arm64, os: ubuntu-24.04-arm }
     runs-on: ${{ matrix.os }}
@@ -88,6 +87,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: refs/tags/v1.4.3
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -106,7 +106,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [version, test, build, smoke]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/release-v1.4.3-macos-26'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -138,5 +138,5 @@ jobs:
           Extract the download and open **Open Dashboard** inside it. See the README for each platform.
           For Docker Compose on Linux, use the **Source code** archive and the README's Docker section.
           NOTES
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Mesh Radio Tool $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Mesh Radio Tool $RELEASE_TAG" --notes-file notes.md --generate-notes
