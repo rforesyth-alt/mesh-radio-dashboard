@@ -87,6 +87,8 @@ html:not([data-platform=windows]) [data-os=windows],html:not([data-platform=maco
 .nearby-results thead{position:sticky;inset-block-start:0;z-index:1;background:#142638}
 .nearby-results thead th{color:var(--muted);font:.75rem/1.4 var(--mono)}
 .nearby-results th[aria-sort]{color:var(--accent)}
+.nearby-results thead:has(.section-help-tooltip:not([hidden])){z-index:3}
+.nearby-mobile-help{display:none}
 .nearby-node-row{background:#0d1b2a}
 .nearby-node-row:nth-child(4n+3){background:#0e1e2d}
 .nearby-node-row td{font-size:.84rem;overflow-wrap:anywhere}
@@ -110,6 +112,7 @@ html:not([data-platform=windows]) [data-os=windows],html:not([data-platform=maco
 @container nearby-list (max-width:37rem){
   .nearby-results :is(table,tbody){display:block}
   .nearby-results thead{display:none}
+  .nearby-mobile-help{display:flex;gap:6px 12px;flex-wrap:wrap;padding:7px 8px;border-bottom:1px solid var(--line);color:var(--muted);font-size:.76rem}
   .nearby-results .nearby-node-row:not([hidden]){
     display:grid;grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr));
     grid-template-areas:"name name detail" "hops rssi snr" "role heard heard";padding:5px 7px;gap:3px 8px;
@@ -750,9 +753,27 @@ main{padding-block:18px}
 .diagnostics-trends{display:grid;min-width:0;gap:7px}
 .diagnostics-figure,.diagnostics-waterfall{display:grid;min-width:0;gap:4px}
 .diagnostics-figure h4,.diagnostics-log-heading h4{font-size:.83rem}
-.diagnostics-figure figcaption span,.diagnostics-log-heading span,.diagnostics-panel .diagnostics-notice{font:.75rem/1.4 var(--mono)}
+.diagnostics-figure figcaption>span,.diagnostics-log-heading>span,.diagnostics-panel .diagnostics-notice{font:.75rem/1.4 var(--mono)}
 .diagnostics-trends .operations-chart{height:88px}
 .diagnostics-waterfall .operations-chart{height:100%;min-height:184px}
+.section-help{position:relative;display:inline-flex;align-items:center;gap:5px;max-width:100%}
+.section-help-button{display:inline-grid;place-items:center;flex-shrink:0;width:24px;height:24px;min-height:0;padding:0;border-radius:50%;color:var(--muted);font:700 .78rem/1 system-ui,sans-serif;background:transparent}
+.section-help-button:hover,.section-help-button:focus-visible{color:var(--accent);outline:2px solid var(--accent);outline-offset:2px}
+.section-help-tooltip{position:fixed;z-index:30;width:min(20rem,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text,#edf6fc);box-shadow:0 8px 24px #0008;font:400 .83rem/1.5 system-ui,sans-serif;text-align:start;white-space:normal;overflow-wrap:anywhere}
+.section-help>span:first-child{min-width:0}
+.setting-help-field{min-width:0;display:grid;align-content:start;gap:5px}
+.setting-help-label{min-width:0;color:var(--muted)}
+.setting-help-label .section-help>label{display:block;min-width:0;margin:0;overflow-wrap:anywhere}
+.room-management-dialog .setting-help-label{margin:8px 0 5px}
+.settings-editor-fields .setting-help-label{font-size:.78rem}
+.section-help-tooltip .section-help-paragraph{display:block;font:inherit;color:inherit}
+.section-help-tooltip .section-help-paragraph+.section-help-paragraph{margin-top:7px}
+.diagnostics-figure figcaption .section-help-tooltip,.diagnostics-log-heading .section-help-tooltip{font:400 .83rem/1.5 system-ui,sans-serif}
+.diagnostics-packet-log th:has(.section-help-tooltip:not([hidden])){z-index:3}
+.section-help-tooltip[hidden]{display:none}
+@media(pointer:coarse){.radio-workspace .section-help-button{min-width:44px;min-height:44px}}
+.section-help-tooltip strong{color:var(--accent)}
+.section-help-tooltip p+p{margin-top:7px}
 .diagnostics-packet-log{max-height:17rem;overflow:auto;scrollbar-gutter:stable;border:1px solid var(--line);border-radius:5px;background:var(--surface-inset)}
 .diagnostics-packet-log:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .diagnostics-packet-log table{width:100%;border-spacing:0;font:.77rem/1.45 var(--mono);font-variant-numeric:tabular-nums}
@@ -1070,11 +1091,11 @@ main{padding-block:18px}
       <p class="muted">Match the frequency and modulation of your local MeshCore network. Restart the radio to apply these changes.</p>
       <label for="roomHostFrequency">Frequency (MHz)</label>
       <input id="roomHostFrequency" type="number" min="150" max="2500" step="any">
-      <label for="roomHostBandwidth">Bandwidth (kHz)</label>
+      <div class="setting-help-label" data-metric-help="bandwidth" data-help-for="roomHostBandwidth"><label for="roomHostBandwidth">Bandwidth (kHz)</label></div>
       <input id="roomHostBandwidth" type="number" min="7" max="500" step="any">
-      <label for="roomHostSpread">Spreading factor</label>
+      <div class="setting-help-label" data-metric-help="spreadingFactor" data-help-for="roomHostSpread"><label for="roomHostSpread">Spreading factor</label></div>
       <input id="roomHostSpread" type="number" min="5" max="12" step="1">
-      <label for="roomHostCoding">Coding rate</label>
+      <div class="setting-help-label" data-metric-help="codingRate" data-help-for="roomHostCoding"><label for="roomHostCoding">Coding rate</label></div>
       <input id="roomHostCoding" type="number" min="5" max="8" step="1">
     </details>
     <div class="row">
@@ -1125,7 +1146,7 @@ main{padding-block:18px}
 </dialog>
 <dialog id="operatorAdvertDialog" aria-labelledby="operatorAdvertTitle" aria-describedby="operatorAdvertRadio">
   <form method="dialog">
-    <h2 id="operatorAdvertTitle">Send advert</h2>
+    <h2 id="operatorAdvertTitle" data-metric-help="advertise">Send advert</h2>
     <p class="muted" id="operatorAdvertRadio"></p>
     <label>Range
       <select id="operatorAdvertRange" autofocus>
@@ -1285,7 +1306,7 @@ main{padding-block:18px}
 <section id="channelManager" class="channel-manager" aria-label="Channel library" hidden>
   <p id="channelManagerStatus" class="channel-manager-status muted" role="status"></p>
   <article class="card channel-inventory">
-    <div class="row"><h2 id="loadedChannelHeading">Loaded on radio</h2><button id="scanChannelLibrary" type="button" class="primary">Read &amp; import channels</button></div>
+    <div class="row"><h2 id="loadedChannelHeading" data-metric-help="channelSlots">Loaded on radio</h2><button id="scanChannelLibrary" type="button" class="primary">Read &amp; import channels</button></div>
     <p id="channelSlotSummary" class="muted"></p>
     <div id="channelSlotFilters" class="channel-slot-filters" role="group" aria-label="Filter radio slots" hidden>
       <button data-slot-filter="all" type="button" data-tone="neutral" aria-pressed="true">All slots</button>
@@ -1296,7 +1317,7 @@ main{padding-block:18px}
     <ol id="channelSlotMap" class="channel-slot-map" aria-label="Radio slot map" hidden></ol>
   </article>
   <article class="card">
-    <h2 id="channelSlotListHeading">Slot details</h2>
+    <h2 id="channelSlotListHeading" data-metric-help="channelSlots">Slot details</h2>
     <div class="channel-table-scroll" tabindex="0" role="region" aria-labelledby="channelSlotListHeading">
     <table aria-labelledby="channelSlotListHeading">
       <thead><tr><th scope="col">Slot</th><th scope="col">Channel</th><th scope="col">State</th>
@@ -1329,7 +1350,7 @@ main{padding-block:18px}
 </section>
 <section id="nearbyNodes" class="card nearby-card" aria-labelledby="nearbyHeading" hidden>
   <div class="row nearby-heading">
-    <h2 id="nearbyHeading">Nearby nodes</h2>
+    <h2 id="nearbyHeading" data-metric-help="nearbyNodes">Nearby nodes</h2>
     <div class="row nearby-views" role="group" aria-label="Show nodes as">
       <button type="button" id="nearbyListView" aria-pressed="true" aria-controls="nearbyListPanel">List</button>
       <button type="button" id="nearbyMapView" aria-pressed="false" aria-controls="nearbyMapPanel">Map</button>
@@ -1353,8 +1374,11 @@ main{padding-block:18px}
   </div>
   <p id="nearbyStatus" class="muted" role="status"></p>
   <div id="nearbyResults" class="nearby-results" role="region" aria-label="Nearby node results" tabindex="0" hidden>
+    <div class="nearby-mobile-help" aria-label="Nearby node reading help">
+      <span data-metric-help="nodeRole">Role</span><span data-metric-help="hops">Hops / path</span><span data-metric-help="lastHeard">Last heard</span><span data-metric-help="rssi">RSSI</span><span data-metric-help="snr">SNR</span>
+    </div>
     <table role="table" aria-label="Discovered nodes">
-      <thead><tr><th scope="col">Node</th><th scope="col">Role</th><th scope="col" data-nearby-sort="hops">Hops / path</th><th scope="col" data-nearby-sort="rssi">RSSI</th><th scope="col" data-nearby-sort="snr">SNR</th><th scope="col" data-nearby-sort="heard">Last heard</th><th scope="col">Details</th></tr></thead>
+      <thead><tr><th scope="col">Node</th><th scope="col" data-metric-help="nodeRole">Role</th><th scope="col" data-nearby-sort="hops" data-metric-help="hops">Hops / path</th><th scope="col" data-nearby-sort="rssi" data-metric-help="rssi">RSSI</th><th scope="col" data-nearby-sort="snr" data-metric-help="snr">SNR</th><th scope="col" data-nearby-sort="heard" data-metric-help="lastHeard">Last heard</th><th scope="col">Details</th></tr></thead>
       <tbody id="nearbyRows" role="rowgroup"></tbody>
     </table>
   </div>
@@ -1367,7 +1391,7 @@ main{padding-block:18px}
       <label><input type="checkbox" id="streetMap" checked> Street map</label>
     </div>
     <details id="nodeTraceControls" class="node-trace-controls">
-      <summary id="nodeTraceHeading">Trace Path</summary>
+      <summary id="nodeTraceHeading"><span data-metric-help="tracePath">Trace Path</span></summary>
       <p id="nodeTraceHelp" class="muted"></p>
       <form id="nodeTraceForm" class="row" aria-labelledby="nodeTraceHeading">
         <label>Destination<select id="nodeTraceTarget" required><option value="">Choose a node</option></select></label>
@@ -1406,7 +1430,7 @@ main{padding-block:18px}
 </section>
 <section id="trackingWorkspace" class="tracking-workspace" aria-labelledby="trackingHeading" hidden>
   <div class="tracking-header">
-    <h2 id="trackingHeading">Tracking</h2>
+    <h2 id="trackingHeading" data-metric-help="tracking">Tracking</h2>
     <span class="muted" id="trackingReceivers"></span>
     <button id="trackingAdd" class="primary" type="button" aria-haspopup="dialog">Add tracker</button>
   </div>
@@ -1516,11 +1540,11 @@ main{padding-block:18px}
   <form id="loraForm" aria-labelledby="loraHeading" hidden>
     <div class="settings-editor-fields">
       <label>Region<select id="loraRegion" required></select></label>
-      <label>Modem preset<select id="loraPreset" required></select></label>
-      <label>Frequency slot<input id="loraSlot" type="number" min="0" max="4294967295" step="1" required aria-describedby="loraSlotHint"></label>
-      <label>Hop limit<input id="loraHopLimit" type="number" step="1" required aria-describedby="loraTransmitHint"></label>
+      <div class="setting-help-field"><div class="setting-help-label" data-metric-help="modemPreset" data-help-for="loraPreset"><label for="loraPreset">Modem preset</label></div><select id="loraPreset" required></select></div>
+      <div class="setting-help-field"><div class="setting-help-label" data-metric-help="frequencySlot" data-help-for="loraSlot"><label for="loraSlot">Frequency slot</label></div><input id="loraSlot" type="number" min="0" max="4294967295" step="1" required aria-describedby="loraSlotHint"></div>
+      <div class="setting-help-field"><div class="setting-help-label" data-metric-help="hopLimit" data-help-for="loraHopLimit"><label for="loraHopLimit">Hop limit</label></div><input id="loraHopLimit" type="number" step="1" required aria-describedby="loraTransmitHint"></div>
       <label>Transmit enabled<select id="loraTxEnabled"><option value="on">On</option><option value="off">Off</option></select></label>
-      <label>Transmit power (dBm)<input id="loraTxPower" type="number" step="1" required aria-describedby="loraTransmitHint"></label>
+      <div class="setting-help-field"><div class="setting-help-label" data-metric-help="txPower" data-help-for="loraTxPower"><label for="loraTxPower">Transmit power (dBm)</label></div><input id="loraTxPower" type="number" step="1" required aria-describedby="loraTransmitHint"></div>
     </div>
     <p class="muted" id="loraSlotHint">Use 0 for automatic, or enter the frequency slot used by your mesh. This is separate from the messaging channel slot.</p>
     <p class="muted" id="loraTransmitHint">Hop limit ranges from 0 to 7. Set transmit power to 0 to let the radio choose, or enter 1 to 36 dBm. The radio can adjust this value for its region and hardware.</p>
@@ -1542,8 +1566,8 @@ main{padding-block:18px}
   </div>
   <form id="meshtasticDeviceForm" aria-labelledby="meshtasticDeviceHeading" hidden>
     <div class="settings-editor-fields">
-      <label>Role<select id="meshtasticRole" aria-describedby="meshtasticRebroadcastHint" required></select></label>
-      <label>Rebroadcast mode<select id="meshtasticRebroadcastMode" aria-describedby="meshtasticRebroadcastHint" required></select></label>
+      <div class="setting-help-field"><div class="setting-help-label" data-metric-help="nodeRole" data-help-for="meshtasticRole"><label for="meshtasticRole">Role</label></div><select id="meshtasticRole" aria-describedby="meshtasticRebroadcastHint" required></select></div>
+      <div class="setting-help-field"><div class="setting-help-label" data-metric-help="rebroadcastMode" data-help-for="meshtasticRebroadcastMode"><label for="meshtasticRebroadcastMode">Rebroadcast mode</label></div><select id="meshtasticRebroadcastMode" aria-describedby="meshtasticRebroadcastHint" required></select></div>
     </div>
     <p id="meshtasticDeviceCurrent" class="muted" hidden></p>
     <p id="meshtasticRebroadcastHint" class="muted" hidden></p>
@@ -1590,26 +1614,38 @@ main{padding-block:18px}
     <div class="diagnostics-plots">
       <div class="diagnostics-trends">
         <figure class="diagnostics-figure">
-          <figcaption class="row"><h4>Noise floor</h4><span id="diagnosticsNoiseValue" class="muted"></span></figcaption>
+          <figcaption class="row"><h4 data-metric-help="noise">Noise floor</h4><span id="diagnosticsNoiseValue" class="muted"></span></figcaption>
           <div id="diagnosticsNoiseChart" class="operations-chart"></div>
         </figure>
         <figure class="diagnostics-figure">
-          <figcaption class="row"><h4>Airtime</h4><span id="diagnosticsAirtimeValue" class="muted"></span></figcaption>
+          <figcaption class="row"><h4 data-metric-help="airtime">Airtime</h4><span id="diagnosticsAirtimeValue" class="muted"></span></figcaption>
           <div id="diagnosticsAirtimeChart" class="operations-chart"></div>
         </figure>
       </div>
       <figure class="diagnostics-figure diagnostics-waterfall">
-        <figcaption class="row"><h4>Signal waterfall</h4><span class="muted">Tuned channel · last 5 min</span></figcaption>
+        <figcaption class="row">
+          <div class="section-help">
+            <h4>Signal waterfall</h4>
+            <button type="button" class="section-help-button" aria-label="About Signal waterfall" aria-describedby="signalWaterfallHelp">?</button>
+            <div id="signalWaterfallHelp" class="section-help-tooltip" role="tooltip" hidden>
+              <p>Shows received packet signal strength (RSSI) and measured noise on the selected radio’s tuned channel over the last five minutes.</p>
+              <p><strong>Time:</strong> newest at the top, oldest at the bottom. <strong>Signal strength:</strong> dBm increases from left to right; closer to zero is stronger.</p>
+              <p><strong>Green cells:</strong> brighter means more packets in that time and strength range. <strong>Blue marks:</strong> measured noise floor; farther left means lower background noise.</p>
+              <p>Blank areas mean no reported measurements there, not necessarily silence. This is not a live frequency spectrum scan.</p>
+            </div>
+          </div>
+          <span class="muted">Tuned channel · last 5 min</span>
+        </figcaption>
         <div id="diagnosticsWaterfall" class="operations-chart"></div>
       </figure>
     </div>
     <div class="row diagnostics-log-heading">
-      <h4 id="diagnosticsPacketHeading">Packet receive log</h4>
+      <h4 id="diagnosticsPacketHeading" data-metric-help="packetLog">Packet receive log</h4>
       <span id="diagnosticsPacketCount" class="muted"></span>
     </div>
     <div id="diagnosticsPacketLog" class="diagnostics-packet-log" tabindex="0" role="region" aria-labelledby="diagnosticsPacketHeading">
       <table aria-labelledby="diagnosticsPacketHeading">
-        <thead><tr><th scope="col">Received</th><th scope="col">Type</th><th scope="col">RSSI</th><th scope="col">SNR</th><th scope="col" title="Reported packet or payload length">Bytes</th><th scope="col">Source → destination</th><th scope="col">Route</th></tr></thead>
+        <thead><tr><th scope="col">Received</th><th scope="col">Type</th><th scope="col" data-metric-help="rssi">RSSI</th><th scope="col" data-metric-help="snr">SNR</th><th scope="col" title="Reported packet or payload length">Bytes</th><th scope="col">Source → destination</th><th scope="col">Route</th></tr></thead>
         <tbody id="diagnosticsPackets"></tbody>
       </table>
     </div>
@@ -1654,7 +1690,7 @@ main{padding-block:18px}
   </div>
   <div id="commonRadioActions" hidden>
     <form id="advertAction" class="radio-action-entry" method="post" aria-labelledby="advertActionHeading" hidden>
-      <div><h3 id="advertActionHeading">Advertise this node</h3><p class="muted">Broadcast your node name and any configured advert location.</p></div>
+      <div><h3 id="advertActionHeading" data-metric-help="advertise">Advertise this node</h3><p class="muted">Broadcast your node name and any configured advert location.</p></div>
       <div class="radio-action-options">
         <label><input id="advertFlood" name="flood" type="checkbox"> Relay through repeaters</label>
         <button id="sendRadioAdvert" type="submit" class="primary">Send advert</button>
@@ -1797,7 +1833,7 @@ main{padding-block:18px}
 </template>
 <template id="channelScopeControls">
   <details class="channel-scope" hidden>
-    <summary>Region scope · <span>Radio default</span></summary>
+    <summary><span class="scope-help-label">Region scope</span> · <span class="scope-current">Radio default</span></summary>
     <div class="row scope-fields">
       <label>Scope<select>
         <option value="">Radio default</option>
@@ -2191,6 +2227,8 @@ function responseFields(data){
     const label=document.createElement('dt'),detail=document.createElement('dd');
     label.textContent=responseLabels[key]||pretty(key.replace(/([a-z0-9])([A-Z])/g,
       (_,before,after)=>before+' '+after.toLowerCase()));
+    const helpKey=radioSettingHelpKeys[key];
+    if(helpKey)setMetricHelp(label,helpKey,label.textContent);
     detail.append(responseValue(key,value));
     fields.append(label,detail);
   }
@@ -2466,6 +2504,8 @@ function addTelemetryTile(target,{title,value,unit='',detail,tone='neutral',fill
   tile.className='telemetry-tile';
   tile.dataset.tone=tone;
   heading.textContent=title;
+  const helpKey={'Battery charge':'battery','Channel use':'channelUse','Transmit airtime':'airtime','Last packet signal':'rssi'}[title];
+  if(helpKey)setMetricHelp(heading,helpKey,title);
   health.className='telemetry-tone';
   health.textContent=readingHealth[tone]||'';
   head.append(heading,health);
@@ -2568,6 +2608,8 @@ function renderRadioReadings(telemetry,readings,data,charge,meshcore){
         const batteryField=id==='get_bat'&&['level','battery_mv','battery_percent','reported_battery_percent'].includes(key);
         const tone=batteryField&&Number.isFinite(value)?charge.tone:readingTone(key,value,data);
         dt.textContent=key==='storage_free'?'Storage available':key==='battery_percent'?'Battery charge (est.)':key==='reported_battery_percent'?'Battery charge':responseLabels[key]??pretty(key);
+        if(key==='recv_errors')setMetricHelp(dt,'receiveErrors',dt.textContent);
+        else if(radioSettingHelpKeys[key])setMetricHelp(dt,radioSettingHelpKeys[key],dt.textContent);
         reading.className='reading '+tone;
         const unit=key==='storage_free'||estimated||responsePercent.has(key)?'%':units[key]?' '+units[key]:'';
         reading.textContent=typeof value==='object'?JSON.stringify(value):(estimated?'≈':'')+String(value)+unit;
@@ -2897,7 +2939,7 @@ function buildNearbyRows(tbody,scan,core){
 }
 function renderNearbyNodes(){
   const core=meshcoreMode(),scan=nearbyScans.get(activeRadio);
-  $('nearbyHeading').textContent='Nearby nodes · '+radioName();
+  setMetricHelp($('nearbyHeading'),'nearbyNodes','Nearby nodes · '+radioName());
   const mapView=localStorage.getItem(nearbyMapPreference)==='true';
   $('nearbyListView').setAttribute('aria-pressed',String(!mapView));
   $('nearbyMapView').setAttribute('aria-pressed',String(mapView));
@@ -3478,6 +3520,8 @@ function renderSettingSections(container,sections){
     for(const {label,value} of fields){
       const term=document.createElement('dt'),description=document.createElement('dd');
       term.textContent=label;
+      const helpKey=radioSettingLabelHelpKeys[label];
+      if(helpKey)setMetricHelp(term,helpKey,label);
       description.textContent=typeof value==='boolean'?(value?'On':'Off'):value;
       list.append(term,description);
     }
@@ -3765,16 +3809,25 @@ function operationsReadouts(){
   if(core||Number.isFinite(snr[1]))readings.push(snr);
   if(ble)readings.push(['BLE advertisement RSSI',ble.rssi,' dBm']);
   $('operationsSignalHeading').textContent=name+' · Radio readings';
-  $('operationsTrafficHeading').textContent=core?'Packets received per minute':'Transmit airtime';
-  $('operationsReadouts').replaceChildren(...readings.map(([label,value,unit,tone,estimated])=>{
-    const item=document.createElement('div'),title=document.createElement('dt'),reading=document.createElement('dd');
-    title.textContent=label;
+  setMetricHelp($('operationsTrafficHeading'),core?'packetRate':'airtime',core?'Packets received per minute':'Transmit airtime');
+  const readouts=$('operationsReadouts');
+  const previous=new Map([...readouts.children].map(item=>[item.dataset.readingLabel,item]));
+  const current=readings.map(([label,value,unit,tone,estimated])=>{
+    const item=previous.get(label)??document.createElement('div');
+    const title=item.firstElementChild??document.createElement('dt'),reading=item.lastElementChild??document.createElement('dd');
+    const key={'Battery':'battery','Last LoRa RSSI':'rssi','LoRa SNR':'snr','Channel use':'channelUse','Noise floor':'noise','Transmit airtime':'airtime','BLE advertisement RSSI':'bluetooth'}[label];
+    if(key)setMetricHelp(title,key,label);else title.textContent=label;
+    item.dataset.readingLabel=label;
+    reading.replaceChildren();
     const formatted=tone==='neutral'?'—':formatOverviewReading(value,unit,estimated);
     appendOperationsReading(reading,label,formatted,tone);
     if(label==='BLE advertisement RSSI')reading.title='Last heard '+operationsTime(ble.time);
-    item.append(title,reading);
+    if(!item.firstElementChild)item.append(title,reading);
     return item;
-  }));
+  });
+  // Keep unchanged label controls mounted while readings refresh.
+  for(const item of previous.values())if(!current.includes(item))item.remove();
+  current.forEach((item,index)=>{if(readouts.children[index]!==item)readouts.insertBefore(item,readouts.children[index]??null);});
 }
 function renderOperations(){
   operationsRoster();
@@ -3926,6 +3979,120 @@ function drawRadioChart(host,series,{unit,positive=false,bars=false,emptyText,st
     }
     host.replaceChildren(svg);
 }
+
+const metricHelpContent={
+  noise:['The background radio energy measured on the tuned channel, in dBm. More negative values generally mean a quieter channel.','Compare the noise floor with packet RSSI: greater separation usually helps reception. A rising noise floor may indicate interference; compare readings over time. Some radios do not report noise floor.'],
+  rssi:['Received signal strength indicator (RSSI), measured in dBm. Values closer to zero are stronger: −75 dBm is stronger than −110 dBm.','RSSI is the strength of a received packet, not distance or guaranteed link quality. Compare it with SNR and recent packet reception.'],
+  snr:['Signal-to-noise ratio (SNR) in dB compares a received packet’s signal with background noise. Higher values indicate clearer reception.','A negative SNR is not automatically a failure: LoRa can decode below the noise floor, depending on modem settings. Use RSSI, SNR and successful packet reception together.'],
+  airtime:['TX airtime is the share of time spent transmitting; RX airtime is time spent receiving. MeshCore values here are derived from differences in the radio’s airtime counters; Meshtastic reports utilization where available.','High sustained airtime can mean a busy channel or frequent transmissions. Missing readings do not mean zero activity.'],
+  channelUse:['The radio’s reported estimate of how busy its channel is, expressed as a percentage. It includes detected channel activity, not just your own transmissions.','Higher use may increase contention, delays and failed delivery. Compare trends rather than treating a single value as a universal limit. Not all radios report this metric.'],
+  packetLog:['Recent received packets, not just chat messages. The log shows receive time, type, signal readings, reported size, source/destination and available routing details.','A dash means the radio did not report a field. Flood and direct routes describe how a packet traveled where available; packet metadata varies by protocol and firmware.'],
+  receiveErrors:['The radio’s reported receive-error counter, often cumulative since startup. It can include packets the radio could not decode or accept.','An increasing count can be caused by weak signals, interference or incompatible settings. Check the trend alongside received packets, RSSI and noise; a nonzero total alone does not prove a current fault.'],
+  packetRate:['Estimated packets received per minute, calculated from changes in the radio’s cumulative receive counter between readings. This includes radio traffic beyond chat messages.','Spikes can indicate more activity; a quiet period can be normal. Gaps mean there are not enough consecutive valid readings, such as after reconnecting or rebooting.'],
+  bluetooth:['Signal strength of the radio’s Bluetooth Low Energy advertisements, measured in dBm. Closer to zero generally means a stronger Bluetooth signal.','This is the local phone/computer-to-radio link, not the LoRa mesh link. The value may be from an earlier advertisement; check its last-heard time. Moving closer may help a weak Bluetooth link.'],
+  battery:['Battery charge is a percentage reported by the radio or estimated from recent battery voltage. The ≈ symbol identifies an estimate; voltage is the measured value when available.','Charge estimates vary with battery chemistry, load and hardware. A missing percentage means the radio did not provide enough information, not that the battery is empty.'],
+  tracePath:['Trace Path sends a diagnostic request to a selected destination and shows the hops the radio reports, with SNR and map positions when available. It is a real mesh transmission, not just a local map lookup.','MeshCore traces a saved repeater with a known route or a recent direct discovery reply. Meshtastic traces a saved node. Select Outbound or Return when the radio supplies those directions. Missing positions or a missing return path do not necessarily mean a failed trace.'],
+  hops:['A hop is a relay step through the mesh. Direct or zero-hop reception means no relay was reported; a relayed path records intermediate forwarding. More hops can extend reach but take additional airtime.','Path details are the radio’s recorded information, not a guaranteed route for the next packet. An unknown path or a node heard through MQTT may not have a usable LoRa hop count.'],
+  nodeRole:['The reported function of a node. MeshCore companions are user-facing radios, repeaters forward traffic, and room servers host shared conversations. Meshtastic roles include clients, routers, repeaters, sensors and trackers.','Roles influence behavior and forwarding; the exact capabilities depend on protocol, firmware and configuration. A role alone does not prove the node is reachable.'],
+  nearbyNodes:['Shows nodes detected or known by the selected radio. MeshCore Scan for nodes sends a discovery request and listens for replies; Meshtastic reads the radio’s existing node list without broadcasting a scan.','A node may be absent because it has not been heard, did not reply, uses different radio settings, or is filtered out. The map only plots known nodes with reported positions; it does not discover new nodes by itself.'],
+  lastHeard:['The timestamp of the most recent received or recorded activity for this node, when the radio reports it. Recent activity is useful evidence of reachability, but not proof the node is currently online.','An unknown time means a usable timestamp was not provided. For tracked devices, last heard can be newer than the last position report.'],
+  regionScope:['MeshCore region scope controls the forwarding scope of outgoing messages on the selected channel. Radio default uses the radio’s configured scope; Named region uses the exact region name configured on your mesh; Unscoped requests no region restriction where firmware supports it.','This preference applies to this channel on this radio, not all radios or incoming messages. It is not a frequency or regulatory-region setting. Confirm the intended scope with your mesh operator; if restoring the radio default fails, follow the recovery message before sending again.'],
+  advertise:['Sends a MeshCore node advertisement with its name and configured advert location, if included. Nearby only sends a zero-hop advertisement; Via repeaters permits flood forwarding through the mesh.','Use nearby advertising for local discovery, or relayed advertising when wider visibility is intended. Broadcasts consume airtime and can reveal an advertised location to other nodes; use deliberately.'],
+  tracking:['Watch selected nodes and record position reports from connected receivers. The map shows the latest received or cached position, and trails show recorded movement over the chosen period. Approximate positions may have an uncertainty area.','Reporting intervals and radio reception affect freshness. Overdue means the configured reporting threshold was exceeded, not necessarily that the tracker is offline. History is retained locally while the dashboard service runs; Stop tracking stops recording and Clear history erases saved positions.'],
+  spreadingFactor:['LoRa spreading factor (SF) determines how many encoded chips represent each symbol. Higher SF usually improves weak-signal reception but reduces data rate and increases airtime.','Match the spreading factor, bandwidth, coding rate and frequency of your mesh. Meshtastic modem presets select these parameters together; manual values are used when the preset is off.'],
+  bandwidth:['LoRa bandwidth (BW), usually shown in kHz, is the width of the signal. Wider bandwidth can carry data faster; narrower bandwidth can improve receiver sensitivity, at the cost of longer airtime.','Bandwidth must match the intended mesh along with frequency, spreading factor and coding rate. A modem preset may set bandwidth automatically.'],
+  codingRate:['Coding rate (CR) controls forward error correction. LoRa values 5 through 8 represent rates 4/5 through 4/8. More redundancy can help recover corrupted data but increases airtime.','Match the coding rate to your mesh. Meshtastic generally sets this through the modem preset unless custom modulation is enabled.'],
+  txPower:['Transmit power is the radio’s RF output in dBm, not received signal strength (RSSI). More power can improve a link but increases battery use and may increase interference.','Use power within the hardware and local regulatory limits. In Meshtastic, 0 requests automatic power; MeshCore uses its own supported dBm range. Higher power alone does not guarantee a better two-way link.'],
+  frequencySlot:['A Meshtastic frequency slot selects an RF channel within the configured region and modem preset. Slot 0 lets the firmware choose automatically; a fixed-frequency override can bypass slot selection.','This is separate from messaging channel slots. Radios must agree on compatible RF parameters to communicate. Changing these settings can disconnect you from your existing mesh.'],
+  modemPreset:['A Meshtastic modem preset selects a combination of LoRa bandwidth, spreading factor and coding rate. Presets trade data rate and airtime against receiver sensitivity.','Use the same preset and compatible RF settings as your mesh. Turning off preset use enables custom modulation settings; a different preset may leave your radio unable to hear its existing network.'],
+  hopLimit:['Meshtastic hop limit sets the maximum number of relay steps allowed for a newly originated packet, from 0 (direct only) to 7.','A larger limit can extend coverage but can also increase mesh traffic. It is not a distance setting or a guarantee of delivery; use the limit appropriate to your network.'],
+  rebroadcastMode:['Meshtastic rebroadcast mode determines which received packets this node may forward. Available modes and defaults depend on the node role and firmware.','Restricting forwarding can reduce traffic but may affect coverage. Changing the role can change the supported rebroadcast modes and may restart the radio.'],
+  channelSlots:['Messaging channel slots are indexed locations on a radio that hold conversation settings, such as a name and shared key. The number of slots depends on the hardware and firmware.','These are not RF frequency slots. Importing reads channel configurations; loading or replacing a slot changes that radio’s configuration. Check the selected radio and slot before saving.']
+};
+const radioSettingHelpKeys=Object.assign(Object.create(null),{
+  radio_sf:'spreadingFactor',spread_factor:'spreadingFactor',spreading_factor:'spreadingFactor',
+  radio_bw:'bandwidth',bandwidth:'bandwidth',radio_cr:'codingRate',coding_rate:'codingRate',
+  tx_power:'txPower',channel_num:'frequencySlot',frequency_slot:'frequencySlot',
+  modem_preset:'modemPreset',use_preset:'modemPreset',hop_limit:'hopLimit',
+  rebroadcast_mode:'rebroadcastMode',max_channels:'channelSlots',role:'nodeRole'
+});
+const radioSettingLabelHelpKeys=Object.assign(Object.create(null),{
+  'Spreading factor':'spreadingFactor','Bandwidth':'bandwidth','Coding rate':'codingRate',
+  'Transmit power':'txPower','Frequency slot':'frequencySlot','Modem preset':'modemPreset',
+  'Hop limit':'hopLimit','Rebroadcast mode':'rebroadcastMode','Channel slots':'channelSlots','Role':'nodeRole'
+});
+let sectionHelpSequence=0,activeSectionHelp=null;
+function setMetricHelp(label,key,name,labelFor){
+  if(label.dataset.helpKey===key&&label.dataset.helpName===name)return;
+  const content=metricHelpContent[key];
+  if(!content)return;
+  const root=document.createElement('span'),text=document.createElement(labelFor?'label':'span');
+  if(labelFor)text.htmlFor=labelFor;
+  const button=document.createElement('button'),tooltip=document.createElement('span');
+  root.className='section-help';text.textContent=name;
+  button.className='section-help-button';button.type='button';button.textContent='?';
+  button.setAttribute('aria-label','About '+name);
+  tooltip.id='metricHelp'+(++sectionHelpSequence);tooltip.className='section-help-tooltip';
+  tooltip.setAttribute('role','tooltip');tooltip.hidden=true;
+  button.setAttribute('aria-describedby',tooltip.id);
+  for(const paragraph of content){
+    const line=document.createElement('span');line.className='section-help-paragraph';line.textContent=paragraph;tooltip.append(line);
+  }
+  root.append(text,button,tooltip);label.replaceChildren(root);
+  label.dataset.helpKey=key;label.dataset.helpName=name;setupSectionHelp(root);
+}
+function positionSectionHelp(root,tooltip){
+  const anchor=root.getBoundingClientRect(),width=tooltip.offsetWidth,height=tooltip.offsetHeight;
+  const padding=12,below=window.innerHeight-anchor.bottom,above=anchor.top;
+  tooltip.style.left=Math.max(padding,Math.min(anchor.left,window.innerWidth-width-padding))+'px';
+  tooltip.style.top=Math.max(padding,Math.min(below>=height||below>=above?anchor.bottom:anchor.top-height,window.innerHeight-height-padding))+'px';
+}
+function setupSectionHelp(root){
+  const button=root.querySelector('.section-help-button');
+  const tooltip=root.querySelector('[role="tooltip"]');
+  let hovering=false,focused=false,dismissed=false;
+  const dismiss=()=>{dismissed=true;tooltip.hidden=true;if(activeSectionHelp===control)activeSectionHelp=null;};
+  const control={root,tooltip,dismiss,position:()=>positionSectionHelp(root,tooltip)};
+  const render=()=>{
+    const visible=!dismissed&&(hovering||focused);
+    if(!visible){tooltip.hidden=true;if(activeSectionHelp===control)activeSectionHelp=null;return;}
+    if(activeSectionHelp!==control)activeSectionHelp?.dismiss();
+    activeSectionHelp=control;tooltip.hidden=false;control.position();
+  };
+  root.addEventListener('pointerenter',event=>{
+    if(event.pointerType==='touch')return;
+    hovering=true;dismissed=false;render();
+  });
+  root.addEventListener('pointerleave',event=>{
+    if(event.pointerType==='touch')return;
+    hovering=false;render();
+  });
+  button.addEventListener('focus',()=>{focused=true;dismissed=false;render();});
+  button.addEventListener('blur',()=>{focused=false;render();});
+  button.addEventListener('click',event=>{
+    // A help button inside a disclosure summary must not open or close the disclosure.
+    if(root.closest('summary')){event.preventDefault();event.stopPropagation();}
+    focused=true;dismissed=false;render();
+  });
+}
+function bindSectionHelpDismissal(){
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')activeSectionHelp?.dismiss();});
+  document.addEventListener('pointerdown',event=>{if(activeSectionHelp&&!activeSectionHelp.root.contains(event.target))activeSectionHelp.dismiss();});
+  const reposition=()=>{
+    if(!activeSectionHelp)return;
+    if(!activeSectionHelp.root.isConnected||!activeSectionHelp.root.getClientRects().length)activeSectionHelp.dismiss();
+    else{
+      const anchor=activeSectionHelp.root.getBoundingClientRect();
+      if(anchor.bottom<=0||anchor.top>=window.innerHeight||anchor.right<=0||anchor.left>=window.innerWidth)activeSectionHelp.dismiss();
+      else activeSectionHelp.position();
+    }
+  };
+  window.addEventListener('resize',reposition);
+  window.addEventListener('scroll',reposition,true);
+}
+for(const root of document.querySelectorAll('.section-help'))setupSectionHelp(root);
+for(const label of document.querySelectorAll('[data-metric-help]'))setMetricHelp(label,label.dataset.metricHelp,label.textContent,label.dataset.helpFor);
+bindSectionHelpDismissal();
 
 let diagnosticsView={radio:'',packets:[],samples:[]};
 let diagnosticsPacketKey='';
@@ -5225,8 +5392,18 @@ function editableField(entry,index){
   }
   if(Number.isInteger(entry.maxLength)&&entry.maxLength>0)control.maxLength=entry.maxLength;
   control.disabled=Boolean(entry.readonly);
-  label.append(control);
-  row.append(label);
+  const helpKey=radioSettingHelpKeys[entry.id];
+  if(helpKey){
+    const heading=document.createElement('div');
+    heading.className='setting-help-label';
+    row.className='setting-help-field';
+    control.id='editableSettingControl'+index;
+    setMetricHelp(heading,helpKey,entry.label,control.id);
+    row.append(heading,control);
+  }else{
+    label.append(control);
+    row.append(label);
+  }
   const hint=[entry.help,entry.readonly?'Read only.':entry.secret?'Leave blank to keep the existing value.':''].filter(Boolean).join(' ');
   if(hint){
     const help=document.createElement('small');
@@ -6068,8 +6245,9 @@ let chatSearchTarget=null,renderedChatRadio='',renderedChatThread=null,chatLogSi
 function channelScopeControls(mount,updateSend){
   const details=$('channelScopeControls').content.firstElementChild.cloneNode(true);
   mount.append(details);
-  const summary=details.querySelector('summary span'), mode=details.querySelector('select');
-  const region=details.querySelector('input'), [saveButton,cancel]=details.querySelectorAll('button');
+  const summary=details.querySelector('.scope-current'), mode=details.querySelector('select');
+  const region=details.querySelector('input'), [saveButton,cancel]=details.querySelectorAll('.scope-fields button');
+  setMetricHelp(details.querySelector('.scope-help-label'),'regionScope','Region scope');
   const feedback=details.querySelector('[role="status"]');
   const hint='Applies to outgoing messages on this channel.';
   let target=null,key='',saved='',saving=false;
