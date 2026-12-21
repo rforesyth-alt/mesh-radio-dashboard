@@ -53,3 +53,16 @@ class TrackingPageTest(unittest.TestCase):
           ]));
         """)
         self.assertEqual(result, ["Unknown · saved position", "10 · advert time", "10 · received time", "10"])
+
+    def test_manual_tracker_accepts_both_protocols_and_rejects_partial_ids(self):
+        result = self.run_tracking(['trackingId', 'trackingManualCandidate'], """
+          console.log(JSON.stringify([
+            trackingManualCandidate('meshcore',' AB'.trim().repeat(32)+' '),
+            trackingManualCandidate('meshtastic','!ABCDEF12'),
+            trackingManualCandidate('meshtastic','abcdef12'),
+            trackingManualCandidate('meshcore','abc123')
+          ]));
+        """)
+        self.assertEqual(result, [{'id': 'meshcore:'+'ab'*32, 'protocol': 'meshcore', 'node_id': 'ab'*32},
+                                  {'id': 'meshtastic:!abcdef12', 'protocol': 'meshtastic', 'node_id': '!abcdef12'},
+                                  {'id': 'meshtastic:!abcdef12', 'protocol': 'meshtastic', 'node_id': '!abcdef12'}, None])

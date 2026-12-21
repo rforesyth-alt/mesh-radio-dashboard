@@ -964,6 +964,8 @@ main{padding-block:18px}
 #trackingDialog{width:min(460px,calc(100vw - 36px));max-height:calc(100vh - 36px);overflow:auto}
 #trackingDialog .tracking-actions{justify-content:flex-end;margin-top:16px}
 .tracking-dialog-fields{display:grid;gap:6px}
+#trackingDialog [hidden]{display:none}
+#trackingCandidate{width:100%;min-width:0}
 .tracking-candidate-row{display:flex;align-items:end;gap:8px}
 .tracking-candidate-row>div{flex:1;min-width:0}
 @media(max-width:800px){.tracking-layout{grid-template-columns:1fr}.tracking-watchlist{grid-template-columns:repeat(auto-fit,minmax(175px,1fr));max-height:240px}}
@@ -1510,10 +1512,20 @@ main{padding-block:18px}
         <div><label for="trackingRadio">Receiver</label><select id="trackingRadio"></select></div>
         <button id="trackingDiscover" type="button">Read known nodes</button>
       </div>
-      <label for="trackingSearch">Find a node</label>
-      <input type="search" id="trackingSearch" placeholder="Name or node ID">
-      <label for="trackingCandidate">Known nodes</label>
-      <select id="trackingCandidate"><option value="">Read known nodes first</option></select>
+      <label><input type="checkbox" id="trackingManual"> Enter a node ID manually</label>
+      <div id="trackingKnownFields" class="tracking-dialog-fields" hidden>
+        <label for="trackingSearch">Find a node</label>
+        <input type="search" id="trackingSearch" placeholder="Name or node ID">
+        <label for="trackingCandidate">Known nodes</label>
+        <select id="trackingCandidate" required disabled></select>
+      </div>
+      <div id="trackingManualFields" class="tracking-dialog-fields" hidden>
+        <label for="trackingManualProtocol">Node firmware</label>
+        <select id="trackingManualProtocol"><option value="meshcore">MeshCore</option><option value="meshtastic">Meshtastic</option></select>
+        <label for="trackingManualId">Node ID or public key</label>
+        <input id="trackingManualId" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="64" aria-describedby="trackingManualHint">
+        <small id="trackingManualHint">Enter the full 64-character public key for a MeshCore node.</small>
+      </div>
     </div>
     <p id="trackingDialogNode" class="muted" hidden></p>
     <div class="tracking-dialog-fields">
@@ -8729,14 +8741,47 @@ function trackingNearbyButton(node,core){
   };
   return button;
 }
+function trackingManualCandidate(protocol,nodeId){
+  const trimmed=nodeId.trim();
+  const normalized=protocol==='meshtastic'&&!trimmed.startsWith('!')?'!'+trimmed:trimmed;
+  const id=trackingId(protocol,normalized);
+  return id?{id,protocol,node_id:id.split(':')[1]}:null;
+}
+function trackingFormCandidate(){
+  if(trackingDraft)return trackingDraft.tracker;
+  if($('trackingManual').checked)return trackingManualCandidate($('trackingManualProtocol').value,$('trackingManualId').value);
+  return trackingCandidates.find(item=>item.id===$('trackingCandidate').value)||null;
+}
+function updateTrackingSave(){
+  const tracker=trackingFormCandidate();
+  $('trackingSave').disabled=trackingDialogBusy||!tracker||!$('trackingLabel').value.trim()||
+    (!trackingDraft&&trackingSnapshot.trackers.some(item=>item.id===tracker.id));
+}
+function updateTrackingManual(){
+  const manual=$('trackingManual').checked;
+  $('trackingManualFields').hidden=!manual;
+  $('trackingKnownFields').hidden=manual||!trackingCandidates.length;
+  $('trackingCandidate').disabled=manual||!trackingCandidates.length;
+  $('trackingManualId').disabled=!manual;
+  $('trackingManualId').required=manual;
+  const core=$('trackingManualProtocol').value==='meshcore';
+  $('trackingManualId').placeholder=core?'64 hexadecimal characters':'!1234abcd';
+  $('trackingManualHint').textContent=core?'Enter the full 64-character public key for a MeshCore node.':'Enter the 8-digit hexadecimal Meshtastic node ID.';
+  updateTrackingSave();
+}
 function showTrackingCandidates(){
   const query=$('trackingSearch').value.trim().toLowerCase();
   const select=$('trackingCandidate'),previous=select.value;
   const matches=trackingCandidates.filter(item=>[item.label,item.node_id].some(value=>value?.toLowerCase().includes(query)));
-  const prompt=matches.length?'Choose a known node':trackingCandidates.length?'No matching nodes':'Read known nodes first';
-  select.replaceChildren(new Option(prompt,''),...matches.map(item=>new Option(item.label+' · '+item.node_id,item.id)));
+  const prompt=new Option(matches.length?'Choose a known node':'No matching nodes','');
+  prompt.disabled=true;
+  select.replaceChildren(prompt,...matches.map(item=>new Option(item.label+' · '+item.node_id,item.id)));
   if(matches.some(item=>item.id===previous))select.value=previous;
-  $('trackingSave').disabled=!trackingDraft&&!select.value;
+  else if(matches.length===1){
+    select.value=matches[0].id;
+    if(previous!==matches[0].id)$('trackingLabel').value=matches[0].label.slice(0,80);
+  }else select.value='';
+  updateTrackingManual();
 }
 function openTrackingDialog(tracker=null,receiver='',editing=false){
   if(trackingDialog.open)return;
@@ -8751,15 +8796,18 @@ function openTrackingDialog(tracker=null,receiver='',editing=false){
   $('trackingLabel').value=tracker?.label?.slice(0,80)??'';
   $('trackingStale').value=tracker?.stale_minutes??15;
   $('trackingRetention').value=tracker?.retention_days??7;
-  const radio=$('trackingRadio'),ids=trackingSnapshot.connected_receivers;
-  radio.replaceChildren(...(profiles.length?profiles.map(({id})=>new Option(radioName(id),id)):
+  const radio=$('trackingRadio'),ids=profiles.filter(({id})=>trackingSnapshot.connected_receivers.includes(id)||radioConnections.get(id)).map(({id})=>id);
+  radio.replaceChildren(...(profiles.length?profiles.map(({id})=>new Option(radioName(id)+(ids.includes(id)?'':' · Not connected'),id)):
     [new Option('No receivers saved','')]));
   radio.value=ids.includes(activeRadio)?activeRadio:ids[0]||activeRadio||profiles[0]?.id||'';
   $('trackingDiscover').disabled=!radio.value;
+  $('trackingManual').checked=!tracker&&!ids.length;
+  $('trackingManualProtocol').value=radio.value.startsWith('meshtastic:')?'meshtastic':'meshcore';
   showTrackingCandidates();
-  trackingFeedback('trackingDialogStatus','');
+  trackingFeedback('trackingDialogStatus',!tracker&&!ids.length?'Connect a receiver to read known nodes, or enter a node ID manually.':'');
   trackingDialog.showModal();
   if(tracker)$('trackingLabel').focus();
+  else if(ids.includes(radio.value))discoverTrackingCandidates();
 }
 async function discoverTrackingCandidates(){
   const radio=$('trackingRadio').value;
@@ -8767,6 +8815,11 @@ async function discoverTrackingCandidates(){
   trackingDialogBusy=true;
   const button=$('trackingDiscover'),picker=$('trackingRadio');
   button.disabled=picker.disabled=true;
+  $('trackingManual').checked=false;
+  trackingCandidates=[];
+  $('trackingSearch').value='';
+  $('trackingLabel').value='';
+  showTrackingCandidates();
   trackingFeedback('trackingDialogStatus','Reading the receiver’s known nodes…');
   try{
     const result=await api('/api/tracking',{op:'discover',radio},null);
@@ -8774,20 +8827,22 @@ async function discoverTrackingCandidates(){
     trackingCandidates=result.candidates.filter(candidate=>!watched.has(candidate.id));
     showTrackingCandidates();
     trackingFeedback('trackingDialogStatus',trackingCandidates.length?'Choose a node to track.':
-      result.candidates.length?'All known nodes on this receiver are already tracked.':'The receiver has no known nodes.');
+      result.candidates.length?'All known nodes on this receiver are already tracked. Enter a node ID manually to add another.':'The receiver has no known nodes yet. Enter a node ID manually or try reading again.');
   }catch(error){
-    trackingFeedback('trackingDialogStatus',error.message,true);
+    trackingFeedback('trackingDialogStatus',error.message+' You can also enter a node ID manually.',true);
   }finally{
     button.disabled=picker.disabled=false;
     trackingDialogBusy=false;
+    updateTrackingSave();
   }
 }
 async function saveTrackingForm(event){
   event.preventDefault();
   if(trackingDialogBusy||trackingMutating)return;
-  const tracker=trackingDraft?.tracker??trackingCandidates.find(item=>item.id===$('trackingCandidate').value);
+  const tracker=trackingFormCandidate();
   if(!tracker)return;
-  const receiver=trackingDraft?trackingDraft.receiver:$('trackingRadio').value;
+  const chosenReceiver=$('trackingRadio').value;
+  const receiver=trackingDraft?trackingDraft.receiver:chosenReceiver.startsWith(tracker.protocol+':')?chosenReceiver:'';
   const changes={op:'save',id:tracker.id,label:$('trackingLabel').value.trim(),
     stale_minutes:Number($('trackingStale').value),retention_days:Number($('trackingRetention').value)};
   if(receiver)changes.radio=receiver;
@@ -8801,8 +8856,8 @@ async function saveTrackingForm(event){
     trackingFeedback('trackingDialogStatus',error.message,true);
     return;
   }finally{
-    $('trackingSave').disabled=false;
     trackingDialogBusy=trackingMutating=false;
+    updateTrackingSave();
   }
   if(selected!=='Tracking')tab('Tracking');
   trackingSelected=tracker.id;
@@ -8837,14 +8892,23 @@ $('trackingRadio').onchange=()=>{
   trackingCandidates=[];
   $('trackingSearch').value='';
   $('trackingLabel').value='';
+  $('trackingManualProtocol').value=$('trackingRadio').value.startsWith('meshtastic:')?'meshtastic':'meshcore';
   showTrackingCandidates();
   trackingFeedback('trackingDialogStatus','');
+  if(!$('trackingManual').checked&&$('trackingRadio').value)discoverTrackingCandidates();
 };
 $('trackingSearch').oninput=showTrackingCandidates;
 $('trackingCandidate').onchange=()=>{
   $('trackingLabel').value=trackingCandidates.find(item=>item.id===$('trackingCandidate').value)?.label?.slice(0,80)??'';
-  $('trackingSave').disabled=!$('trackingCandidate').value;
+  updateTrackingSave();
 };
+$('trackingManual').onchange=()=>{
+  updateTrackingManual();
+  if(!$('trackingManual').checked&&!trackingCandidates.length&&$('trackingRadio').value)discoverTrackingCandidates();
+};
+$('trackingManualProtocol').onchange=updateTrackingManual;
+$('trackingManualId').oninput=updateTrackingSave;
+$('trackingLabel').oninput=updateTrackingSave;
 $('trackingRange').onchange=()=>refreshTracking(true);
 $('trackingFit').onclick=()=>{
   const points=trackingSnapshot.trackers.map(tracker=>tracker.latest)
