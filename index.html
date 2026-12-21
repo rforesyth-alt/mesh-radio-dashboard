@@ -967,6 +967,27 @@ main{padding-block:18px}
 .tracking-candidate-row{display:flex;align-items:end;gap:8px}
 .tracking-candidate-row>div{flex:1;min-width:0}
 @media(max-width:800px){.tracking-layout{grid-template-columns:1fr}.tracking-watchlist{grid-template-columns:repeat(auto-fit,minmax(175px,1fr));max-height:240px}}
+
+.weather-workspace{display:grid;gap:14px;min-width:0}
+.weather-workspace[hidden],.weather-workspace [hidden]{display:none}
+.weather-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.weather-header h2{margin:0;margin-right:auto}
+.weather-controls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:12px 0}
+.weather-controls>div{flex:1;min-width:min(160px,100%)}
+.weather-controls label{display:block;margin-bottom:4px}
+.weather-node-info{overflow-wrap:anywhere}
+.weather-readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px;margin:14px 0}
+.weather-reading{padding:12px;border:1px solid var(--line);border-radius:8px;min-width:0}
+.weather-reading dt{color:var(--muted);font-size:.85rem}
+.weather-reading dd{font-size:1.35rem;font-weight:650;margin:8px 0}
+.weather-reading small,.weather-summary-row small{display:block;font-size:.75rem}
+#weatherChart{height:220px;min-width:0;overflow:hidden}
+.weather-history-table{overflow:auto;max-height:280px;max-width:100%;margin:12px 0}
+.weather-history-table table{width:100%;border-collapse:separate;border-spacing:0}
+.weather-history-table th,.weather-history-table td{padding:8px;text-align:start;white-space:nowrap;border-bottom:1px solid var(--line)}
+.weather-history-table thead{position:sticky;inset-block-start:0;z-index:1;background:var(--panel,#17232e)}
+.weather-summary-row{display:grid;gap:5px;padding:12px;border-bottom:1px solid var(--line)}
+
 </style>
 <main>
 <header class="brandbar">
@@ -1428,6 +1449,24 @@ main{padding-block:18px}
     </section>
   </div>
 </section>
+<section id="weatherWorkspace" class="weather-workspace" aria-labelledby="weatherHeading" hidden>
+  <div class="weather-header"><h2 id="weatherHeading" data-metric-help="weather">Weather</h2><span class="muted" id="weatherStatus" role="status"></span><button id="weatherRefresh" type="button">Refresh</button></div>
+  <div class="card">
+    <div class="weather-controls"><div><label for="weatherNode">Weather node</label><select id="weatherNode"></select></div>
+      <div><label for="weatherRange">History range</label><select id="weatherRange"><option value="24">24 hours</option><option value="168">7 days</option><option value="720">30 days</option></select></div></div>
+    <p id="weatherEmpty" class="muted">Connect a radio to discover weather nodes. Meshtastic readings arrive over the mesh. MeshCore saved sensor contacts are checked periodically.</p>
+    <div id="weatherDetail" hidden>
+      <p id="weatherNodeId" class="muted weather-node-info"></p><p id="weatherLastReading" class="muted"></p>
+      <dl id="weatherReadings" class="weather-readings"></dl>
+      <div class="weather-controls"><div><label for="weatherMetric">History measurement</label><select id="weatherMetric"></select></div></div>
+      <div id="weatherChart" role="region" aria-label="Weather history chart"></div>
+      <p class="muted" id="weatherHistoryStatus"></p>
+      <details><summary>View recorded values</summary><div class="weather-history-table" tabindex="0" role="region" aria-label="Recorded weather values">
+        <table><thead><tr><th scope="col">Reading time</th><th scope="col">Value</th></tr></thead><tbody id="weatherHistoryRows"></tbody></table>
+      </div></details>
+    </div>
+  </div>
+</section>
 <section id="trackingWorkspace" class="tracking-workspace" aria-labelledby="trackingHeading" hidden>
   <div class="tracking-header">
     <h2 id="trackingHeading" data-metric-help="tracking">Tracking</h2>
@@ -1800,6 +1839,7 @@ main{padding-block:18px}
     <span id="operatorHiddenRadios" class="muted" hidden></span>
   </div>
   <details id="operatorMessageSearch" class="card message-search"><summary>Search messages across radios</summary></details>
+  <details id="operatorWeather" class="card"><summary>Live weather</summary><div id="operatorWeatherNodes"></div></details>
   <div id="operatorPanels"></div>
 </section>
 <dialog id="operatorRadioDialog" class="room-management-dialog" aria-labelledby="operatorRadioTitle">
@@ -2707,7 +2747,7 @@ function moveCommandTools(group){
   const dock=docks[group]?$(docks[group]):null;
   if(dock&&tools.parentElement!==dock)dock.append(tools);
   else if(!dock&&tools.previousElementSibling!==anchor)anchor.after(tools);
-  tools.hidden=['Overview','Messages','Channels','Nearby nodes','Tracking','Operator Mode'].includes(group);
+  tools.hidden=['Overview','Messages','Channels','Nearby nodes','Tracking','Weather','Operator Mode'].includes(group);
   tools.style.display=tools.hidden?'none':'grid';
 }
 function tab(group){
@@ -2727,6 +2767,7 @@ function tab(group){
   $('messenger').style.display=group==='Messages'?'grid':'none';
   $('nearbyNodes').hidden=group!=='Nearby nodes';
   $('trackingWorkspace').hidden=group!=='Tracking';
+  $('weatherWorkspace').hidden=group!=='Weather';
   $('channelManager').hidden=group!=='Channels';
   $('currentRadioSettings').hidden=!settings;
   $('settingsEditTarget').hidden=!settings;
@@ -2739,10 +2780,11 @@ function tab(group){
   $('operatorMode').textContent=operator?'Exit Operator Mode':'Operator Mode';
   $('operatorMode').setAttribute('aria-pressed',String(operator));
   $('operator').closest('main').classList.toggle('operator-active',operator);
-  if(operator){renderOperatorMode();return;}
+  if(operator){renderOperatorMode();refreshWeather(true);return;}
   if(group==='Messages'){markMessagesRead();renderChat();return;}
   if(group==='Channels'){showChannelLibrary();return;}
-  if(group==='Nearby nodes'){renderNearbyNodes();return;}
+  if(group==='Nearby nodes'){renderNearbyNodes();refreshWeather(true);return;}
+  if(group==='Weather'){refreshWeather(true);return;}
   if(group==='Tracking'){openTrackingPage();return;}
   if(group==='Contacts'){
     const firstVisit=!contactDirectories.has(activeRadio);
@@ -2849,6 +2891,8 @@ function populateNearbyDetails(cell,node,core,path,role){
   cell.append(grid);
   const trackButton=trackingNearbyButton(node,core);
   if(trackButton)cell.append(trackButton);
+  const weatherButton=weatherNearbyButton(node,core);
+  if(weatherButton)cell.append(weatherButton);
   const roomButton=nearbyRoomButton(node,core);
   if(roomButton)cell.append(roomButton);
   else if(core&&nodeMapKind(node,core)==='room'){
@@ -3056,6 +3100,7 @@ const streetAttribution='&copy; <a href="https://www.openstreetmap.org/copyright
 const tileReferrer='strict-origin-when-cross-origin';
 const ringSteps=[0.5,1,2,5,10,20,50,100,200,500,1000];
 let nodeMap=null,nodeMapLayers=null,nodeTraceLayers=null,nodeMapShown='',nodeMapDetailsFor='';
+const weatherMapMarkers=new Map();
 let streetTiles=null,streetState='',streetProblem='';
 const nodeTraces=new Map();
 function nodeTrace(id){
@@ -3100,6 +3145,13 @@ function nodeMapPopup(node,core,own){
   fact('Path',nearbyPath(node));
   fact('Signal',nearbySignal(node.snr,'dB SNR'));
   fact('Last heard',nearbyHeard(node));
+  const weather=weatherNodeFor(node,core);
+  if(weather){
+    for(const [field,[label]] of Object.entries(weatherMetrics)){
+      const value=weatherReading(field,weather.latest?.[field]);if(value)fact(label,value);
+    }
+    fact('Weather reading',weatherTime(weather.last_reading));
+  }
   if(own)fact('Distance',mapDistance(own.distanceTo([node.lat,node.lon]))+' from this radio');
   if(node.accuracy_m)fact('Location','Approximate, within about '+mapDistance(node.accuracy_m));
   const details=document.createElement('button');
@@ -3112,6 +3164,8 @@ function nodeMapPopup(node,core,own){
   box.append(title,facts,details);
   const trackButton=trackingNearbyButton(node,core);
   if(trackButton)box.append(trackButton);
+  const weatherButton=weatherNearbyButton(node,core);
+  if(weatherButton)box.append(weatherButton);
   const roomButton=nearbyRoomButton(node,core);
   if(roomButton)box.append(roomButton);
   if(nodeMaps.get(activeRadio)?.data?.trace_targets?.some(target=>target.id===node.id)){
@@ -3247,6 +3301,7 @@ function drawNodeMap(){
   if(nodeMapDetailsFor!==id)$('nodeMapDetails').hidden=true;
   if(!nodeMap)return;
   nodeMapLayers.clearLayers();
+  weatherMapMarkers.clear();
   nodeTraceLayers.clearLayers();
   showNodeMapNote();
   if(!data)return;
@@ -3271,10 +3326,13 @@ function drawNodeMap(){
   for(const node of data.nodes){
     const point=place(node);
     if(node.accuracy_m)outline(point,node.accuracy_m,{color:'#e8f1f7',dashArray:'4 4',fillColor:'#a9bdc9',fillOpacity:.15});
-    L.marker(point,{icon:nodeMapIcon(nodeMapKind(node,core)+(node.via_mqtt?' mqtt':'')),riseOnHover:true,
+    const marker=L.marker(point,{icon:nodeMapIcon(nodeMapKind(node,core)+(node.via_mqtt?' mqtt':'')),riseOnHover:true,
       title:(node.name||'Unnamed node')+(node.via_mqtt?' (through MQTT)':'')})
       .bindPopup(()=>nodeMapPopup(node,core,own)).addTo(nodeMapLayers);
+    const weatherId=trackingId(core?'meshcore':'meshtastic',core?(node.details?.public_key||node.id):node.id);
+    if(weatherId)weatherMapMarkers.set(weatherId,marker);
   }
+  updateWeatherMapMarkers();
   if(own)L.marker(own,{icon:nodeMapIcon('you',20),title:'This radio: '+(data.self.name||radioName()),zIndexOffset:1000})
     .bindPopup(()=>ownMapPopup(data.self)).addTo(nodeMapLayers);
   if(entry.fresh||nodeMapShown!==id){
@@ -3882,7 +3940,7 @@ function drawOperationsCharts(signal, traffic, samples, {meshtastic,minutes,now}
   }
 }
 
-function drawRadioChart(host,series,{unit,positive=false,bars=false,emptyText,start,now,gapLimit=90_000}){
+function drawRadioChart(host,series,{unit,positive=false,bars=false,emptyText,start,now,gapLimit=90_000,showDate=false,weatherScale=false}){
     const width=Math.round(host.clientWidth), height=Math.round(host.clientHeight);
     if(width<80||height<55)return;
     const values=series.flatMap(line=>line.points.flatMap(point=>point.value===null?[]:[point.value]));
@@ -3900,9 +3958,9 @@ function drawRadioChart(host,series,{unit,positive=false,bars=false,emptyText,st
       if(text!==undefined)element.textContent=text;
       return element;
     };
-    const number=value=>String(Number(value.toFixed(1))).replace('-','−');
-    const time=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-    const timeFull=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+    const number=value=>String(Number(value.toFixed(weatherScale?2:1))).replace('-','−');
+    const time=new Intl.DateTimeFormat(undefined,showDate?{month:'short',day:'numeric'}:{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const timeFull=new Intl.DateTimeFormat(undefined,{...(showDate?{month:'short',day:'numeric'}:{}),hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
     const axis='var(--line, #263648)', muted='var(--muted, #a3b4c6)';
     const max=Math.max(...values);
     const upper=positive?Math.max(unit==='%'?5:1,max):max;
@@ -3912,6 +3970,13 @@ function drawRadioChart(host,series,{unit,positive=false,bars=false,emptyText,st
     if(!positive&&high-low<20){
       low-=10;
       high+=10;
+    }
+    if(weatherScale){
+      const minimum=Math.min(...values),span=Math.max(max-minimum,Math.abs(max)*.01,.1);
+      const step=10**Math.floor(Math.log10(span));
+      low=Math.floor((minimum-span*.1)/step)*step;
+      high=Math.ceil((max+span*.1)/step)*step;
+      if(positive)low=Math.max(0,low);
     }
     if(unit==='%')high=Math.min(100,high);
     const legend=series.length>1&&width>=210;
@@ -3998,6 +4063,7 @@ const metricHelpContent={
   lastHeard:['The timestamp of the most recent received or recorded activity for this node, when the radio reports it. Recent activity is useful evidence of reachability, but not proof the node is currently online.','An unknown time means a usable timestamp was not provided. For tracked devices, last heard can be newer than the last position report.'],
   regionScope:['MeshCore region scope controls the forwarding scope of outgoing messages on the selected channel. Radio default uses the radio’s configured scope; Named region uses the exact region name configured on your mesh; Unscoped requests no region restriction where firmware supports it.','This preference applies to this channel on this radio, not all radios or incoming messages. It is not a frequency or regulatory-region setting. Confirm the intended scope with your mesh operator; if restoring the radio default fails, follow the recovery message before sending again.'],
   advertise:['Sends a MeshCore node advertisement with its name and configured advert location, if included. Nearby only sends a zero-hop advertisement; Via repeaters permits flood forwarding through the mesh.','Use nearby advertising for local discovery, or relayed advertising when wider visibility is intended. Broadcasts consume airtime and can reveal an advertised location to other nodes; use deliberately.'],
+  weather:['Weather shows the last environmental measurements reported by MeshCore and Meshtastic nodes across connected receivers. Meshtastic sends telemetry over LoRa. MeshCore uses periodic requests to saved sensor contacts and supports incoming subscription responses.','Readings depend on the node’s sensors, firmware and telemetry permissions. Select a station and history range to review up to 30 days of local history. The timestamp on each measurement shows when it was reported.'],
   tracking:['Watch selected nodes and record position reports from connected receivers. The map shows the latest received or cached position, and trails show recorded movement over the chosen period. Approximate positions may have an uncertainty area.','Reporting intervals and radio reception affect freshness. Overdue means the configured reporting threshold was exceeded, not necessarily that the tracker is offline. History is retained locally while the dashboard service runs; Stop tracking stops recording and Clear history erases saved positions.'],
   spreadingFactor:['LoRa spreading factor (SF) determines how many encoded chips represent each symbol. Higher SF usually improves weak-signal reception but reduces data rate and increases airtime.','Match the spreading factor, bandwidth, coding rate and frequency of your mesh. Meshtastic modem presets select these parameters together; manual values are used when the preset is off.'],
   bandwidth:['LoRa bandwidth (BW), usually shown in kHz, is the width of the signal. Wider bandwidth can carry data faster; narrower bandwidth can improve receiver sensitivity, at the cost of longer airtime.','Bandwidth must match the intended mesh along with frequency, spreading factor and coding rate. A modem preset may set bandwidth automatically.'],
@@ -8149,7 +8215,7 @@ function showNoRadio(){
   $('tabs').replaceChildren();
   $('protocol').textContent='';
   $('refresh').disabled=$('operatorMode').disabled=true;
-  for(const section of ['overview','nearbyNodes','trackingWorkspace','channelManager','settingsWorkspace','radioReadingsPage','contactsWorkspace','radioActionsWorkspace','editableSettings','loraSettings','meshtasticDeviceSettings','currentRadioSettings','operator']){
+  for(const section of ['overview','nearbyNodes','trackingWorkspace','weatherWorkspace','channelManager','settingsWorkspace','radioReadingsPage','contactsWorkspace','radioActionsWorkspace','editableSettings','loraSettings','meshtasticDeviceSettings','currentRadioSettings','operator']){
     $(section).hidden=true;
   }
   moveCommandTools('Overview');
@@ -8165,7 +8231,8 @@ function showNoRadio(){
   tracking.setAttribute('aria-pressed','false');
   tracking.onclick=()=>tab('Tracking');
   $('tabs').append(tracking);
-  if(selected==='Tracking')tab('Tracking');
+  const weather=document.createElement('button');weather.type='button';weather.textContent='Weather';weather.onclick=()=>tab('Weather');$('tabs').append(weather);
+  if(['Tracking','Weather'].includes(selected))tab(selected);
 }
 async function selectRadio(id){
   if(!radioAvailable(id))return;
@@ -8198,10 +8265,10 @@ async function selectRadio(id){
     $('tabs').replaceChildren();
     const commandGroups=new Set(commands.map(command=>command.group));
     commandGroups.delete(advancedCommandGroup);
-    for(const group of ['Overview','Messages','Channels','Nearby nodes','Tracking',...commandGroups]){
+    for(const group of ['Overview','Messages','Channels','Nearby nodes','Tracking','Weather',...commandGroups]){
       const b=document.createElement('button');b.textContent=group;b.onclick=()=>tab(group);$('tabs').append(b);
     }
-    tab(['Operator Mode','Messages','Nearby nodes','Tracking','Channels','Settings','Readings','Contacts','Radio actions'].includes(selected)?selected:'Overview');
+    tab(['Operator Mode','Messages','Nearby nodes','Tracking','Weather','Channels','Settings','Readings','Contacts','Radio actions'].includes(selected)?selected:'Overview');
     await status();
   }catch(e){$('notice').textContent=e.message;}
   finally{
@@ -8797,6 +8864,158 @@ $('trackingStreet').onchange=()=>{
   drawTrackingMap(selectedTracker());
 };
 setInterval(refreshTracking,5000);
+
+const weatherMetrics={
+  temperature_c:['Temperature','°C'],humidity_percent:['Humidity','%'],pressure_hpa:['Pressure','hPa'],
+  wind_mps:['Wind speed','m/s'],wind_direction_deg:['Wind direction','°'],wind_gust_mps:['Wind gust','m/s'],
+  wind_lull_mps:['Wind lull','m/s'],rain_1h_mm:['Rainfall (1h)','mm'],rain_24h_mm:['Rainfall (24h)','mm'],rain_mm:['Rainfall (reported total)','mm'],
+  battery_percent:['Battery','%'],battery_v:['Battery voltage','V']
+};
+let weatherNodes=[],weatherHistory=[],weatherRequest=0,weatherBusy=false;
+const weatherTime=stamp=>Number.isFinite(stamp)?new Date(stamp*1000).toLocaleString():'Unknown';
+function weatherReading(field,reading){
+  if(!weatherMetrics[field]||!Number.isFinite(reading?.value))return '';
+  return `${Number(reading.value.toFixed(2))} ${weatherMetrics[field][1]}`;
+}
+function weatherNodeFor(node,core){
+  const id=trackingId(core?'meshcore':'meshtastic',core?(node.details?.public_key||node.id):node.id);
+  return weatherNodes.find(item=>item.id===id);
+}
+async function openWeatherNode(id){
+  tab('Weather');
+  await refreshWeather(true);
+  if(weatherHistory.some(node=>node.id===id)){$('weatherNode').value=id;renderWeatherPage();}
+}
+function weatherNearbyButton(node,core){
+  const existing=weatherNodeFor(node,core),id=trackingId(core?'meshcore':'meshtastic',node.details?.public_key||node.id);
+  if(!existing&&(!core||!id))return null;
+  const button=document.createElement('button');button.type='button';button.textContent=existing?'View weather':'Read weather';
+  button.onclick=async()=>{
+    if(existing){nodeMap?.closePopup();await openWeatherNode(existing.id);return;}
+    const receiver=activeRadio;
+    button.disabled=true;button.textContent='Requesting telemetry…';
+    try{
+      const response=await api('/api/weather',{node_id:id.split(':')[1]},receiver);
+      nodeMap?.closePopup();await openWeatherNode(response.id);
+      if(!weatherHistory.some(item=>item.id===response.id))$('weatherStatus').textContent='This node returned no weather measurements.';
+    }catch(error){button.textContent='Retry weather';$('notice').textContent=error.message;return;}
+    finally{button.disabled=false;}
+    button.textContent='Read weather';
+  };
+  return button;
+}
+function weatherCompact(node){
+  return Object.keys(weatherMetrics).map(field=>{const value=weatherReading(field,node.latest?.[field]);
+    return value?weatherMetrics[field][0]+' '+value:'';}).filter(Boolean).join(' · ');
+}
+function updateWeatherMapMarkers(){
+  for(const [id,marker] of weatherMapMarkers){
+    const node=weatherNodes.find(item=>item.id===id);
+    if(!node)continue;
+    const summary=['temperature_c','humidity_percent','wind_mps','rain_mm']
+      .map(field=>weatherReading(field,node.latest?.[field])).filter(Boolean).join(' · ');
+    if(!summary)continue;
+    const element=marker.getElement();
+    if(element){
+      const title=marker.options.title+' · '+summary;
+      element.title=title;
+      element.setAttribute('aria-label',title);
+    }
+  }
+}
+function weatherName(node){
+  return node.label+' · '+(node.protocol==='meshcore'?'MeshCore':'Meshtastic');
+}
+function weatherSummary(container,nodes){
+  const rows=nodes.map(node=>{
+    const row=document.createElement('div');row.className='weather-summary-row';
+    const name=document.createElement('strong');name.textContent=weatherName(node);
+    const values=document.createElement('span');values.textContent=weatherCompact(node)||'Environmental reading received';
+    const time=document.createElement('small');time.className='muted';time.textContent='Last reading '+weatherTime(node.last_reading);
+    row.append(name,values,time);
+    return row;
+  });
+  if(!rows.length){const empty=document.createElement('p');empty.className='muted';empty.textContent='Waiting for weather telemetry.';rows.push(empty);}
+  container.replaceChildren(...rows);
+}
+function weatherChartPoints(history,field){
+  return history.filter(sample=>Number.isFinite(sample.timestamp)&&Number.isFinite(sample.metrics?.[field]))
+    .map(sample=>({time:sample.timestamp*1000,value:sample.metrics[field]})).sort((a,b)=>a.time-b.time);
+}
+function renderWeatherPage(){
+  const picker=$('weatherNode'),previous=picker.value;
+  const nodes=weatherHistory;
+  const options=nodes.length?nodes.map(node=>new Option(weatherName(node),node.id)):[new Option('No weather nodes yet','')];
+  if(JSON.stringify([...picker.options].map(o=>[o.value,o.text]))!==JSON.stringify(options.map(o=>[o.value,o.text])))picker.replaceChildren(...options);
+  if(nodes.some(node=>node.id===previous))picker.value=previous;
+  picker.disabled=!nodes.length;
+  const node=nodes.find(item=>item.id===picker.value);
+  $('weatherDetail').hidden=!node;
+  $('weatherEmpty').hidden=Boolean(node);
+  if(!node)return;
+  $('weatherNodeId').textContent=node.node_id;
+  $('weatherLastReading').textContent='Last weather reading '+weatherTime(node.last_reading)+' · Last telemetry '+weatherTime(node.last_heard);
+  const cards=[];
+  for(const [field,[label]] of Object.entries(weatherMetrics)){
+    const reading=node.latest?.[field],value=weatherReading(field,reading);
+    if(!value)continue;
+    const card=document.createElement('div');card.className='weather-reading';
+    const term=document.createElement('dt');term.textContent=label;
+    const detail=document.createElement('dd');detail.textContent=value;
+    const time=document.createElement('small');time.className='muted';time.textContent=weatherTime(reading.timestamp);
+    card.append(term,detail,time);cards.push(card);
+  }
+  $('weatherReadings').replaceChildren(...cards);
+  const metric=$('weatherMetric'),priorMetric=metric.value;
+  const fields=Object.keys(weatherMetrics).filter(field=>node.latest?.[field]);
+  metric.replaceChildren(...fields.map(field=>new Option(weatherMetrics[field][0],field)));
+  if(fields.includes(priorMetric))metric.value=priorMetric;
+  renderWeatherChart();
+}
+function renderWeatherChart(){
+  const node=weatherHistory.find(item=>item.id===$('weatherNode').value),field=$('weatherMetric').value;
+  if(!node||!weatherMetrics[field])return;
+  const [label,unit]=weatherMetrics[field],points=weatherChartPoints(node.history,field);
+  const now=Date.now(),hours=Number($('weatherRange').value);
+  const start=now-hours*3600000;
+  const visible=points.filter(point=>point.time>=start&&point.time<=now);
+  drawRadioChart($('weatherChart'),[{label,color:'#72ebbe',points:visible}],{
+    unit,emptyText:'No '+label.toLowerCase()+' readings in this range.',start,now,gapLimit:6*3600000,showDate:hours>24,
+    weatherScale:true,positive:field!=='temperature_c'});
+  $('weatherHistoryStatus').textContent=visible.length+' readings'+(node.history_sampled?' · Sampled across the selected range.':'')+(visible.length>500?' · Table shows latest 500.':'');
+  const rows=visible.slice(-500).reverse().map(point=>{
+    const row=document.createElement('tr'),time=document.createElement('th'),value=document.createElement('td');
+    time.scope='row';time.textContent=weatherTime(point.time/1000);
+    value.textContent=weatherReading(field,{value:point.value});row.append(time,value);return row;
+  });
+  $('weatherHistoryRows').replaceChildren(...rows);
+}
+async function refreshWeather(force=false){
+  if(!['Weather','Nearby nodes','Operator Mode'].includes(selected)||!$('authPanel').hidden||(weatherBusy&&!force))return;
+  const request=++weatherRequest,full=selected==='Weather';
+  const hours=$('weatherRange').value;
+  weatherBusy=true;
+  try{
+    const result=await api('/api/weather?hours='+hours+'&history='+(full?'1':'0'),undefined,null);
+    if(request!==weatherRequest)return;
+    weatherNodes=result.nodes;
+    if(selected==='Nearby nodes')updateWeatherMapMarkers();
+    if(full&&selected==='Weather'){
+      weatherHistory=result.nodes;renderWeatherPage();$('weatherStatus').textContent='Updated '+new Date().toLocaleTimeString();
+    }
+    if(selected==='Operator Mode')weatherSummary($('operatorWeatherNodes'),weatherNodes);
+  }catch(error){
+    if(request===weatherRequest&&selected==='Weather')$('weatherStatus').textContent='Could not load weather telemetry. '+error.message;
+    if(request===weatherRequest&&selected==='Operator Mode')$('operatorWeatherNodes').textContent='Could not load weather telemetry.';
+  }finally{if(request===weatherRequest)weatherBusy=false;}
+}
+$('weatherNode').onchange=renderWeatherPage;
+$('weatherMetric').onchange=renderWeatherChart;
+$('weatherRange').onchange=()=>refreshWeather(true);
+$('weatherRefresh').onclick=()=>refreshWeather(true);
+$('operatorWeather').addEventListener('toggle',()=>{if($('operatorWeather').open)refreshWeather(true);});
+window.addEventListener('resize',()=>{if(selected==='Weather')renderWeatherChart();});
+setInterval(refreshWeather,10000);
 
 function sharedDashboardBusy(){
   return busy||chatBusy||Boolean(removingRadio)||Boolean(libraryTaskRadio)||Boolean(pendingChannelChange)||operatorTasks.size>0||receivingRadios.size>0;

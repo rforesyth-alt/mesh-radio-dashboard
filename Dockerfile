@@ -23,7 +23,7 @@ COPY LICENSE README.md VERSION index.html bluetooth_signal.py bridge.py channel_
      dashboard_platform.py dashboard_store.py dashboard_updates.py meshcore_ble.py meshcore_contacts.py \
      meshcore_room_admin.py meshcore_room_host.py meshcore_room_remote_settings.py meshcore_rooms.py meshcore_serial.py meshcore_settings.py meshcore_trace.py \
      meshtastic_radio.py meshtastic_settings.py meshtastic_trace.py \
-     radio_diagnostics.py radio_tracking.py USER-GUIDE.md user_guide.py ./
+     radio_diagnostics.py radio_tracking.py radio_weather.py USER-GUIDE.md user_guide.py ./
 COPY vendor/leaflet/leaflet.js vendor/leaflet/leaflet.css vendor/leaflet/LICENSE ./vendor/leaflet/
 
 RUN groupadd --system --gid 10001 mesh \

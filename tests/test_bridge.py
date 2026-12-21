@@ -237,6 +237,26 @@ class HttpTest(unittest.TestCase):
         self.assertIn(f'data-platform="{bridge.PAGE_PLATFORM}"'.encode(), data)
         self.assertNotIn(b"@@", data)
 
+    def test_weather_api_requires_key_validates_ranges_and_returns_saved_nodes(self):
+        endpoint = "/api/weather"
+        headers = {"X-Mesh-Token": TOKEN}
+        self.assertEqual(self.request("GET", endpoint)[0].status, 401)
+        self.assertEqual(self.request("GET", endpoint + "?hours=5", headers=headers)[0].status, 400)
+        stamp = int(time.time())
+        bridge.dashboard.record_weather({"id": "meshtastic:!abcdef12", "report_id": "weather-qa",
+            "timestamp": stamp, "received_at": stamp, "metrics": {"temperature_c": 0}})
+        for range_hours in (24, 168, 720):
+            status, response = self.request("GET", endpoint + f"?hours={range_hours}", headers=headers)
+            self.assertEqual(status.status, 200)
+            row = next(item for item in json.loads(response)["nodes"] if item["id"] == "meshtastic:!abcdef12")
+            self.assertEqual(row["latest"]["temperature_c"]["value"], 0)
+            self.assertEqual(len(row["history"]), 1)
+        status, response = self.request("GET", endpoint + "?history=0", headers=headers)
+        self.assertEqual(status.status, 200)
+        self.assertEqual(json.loads(response)["nodes"][0]["history"], [])
+        self.assertEqual(self.request("POST", endpoint, {"node_id": "bad"},
+            {"Content-Type": "application/json"})[0].status, 401)
+
     def test_tracking_requires_access_and_confirmed_history_removal(self):
         endpoint = "/api/tracking"
         tracker_id = "meshtastic:!10203040"

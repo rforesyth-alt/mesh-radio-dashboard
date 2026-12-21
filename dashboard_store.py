@@ -9,6 +9,8 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from radio_weather import ENVIRONMENT_FIELDS, valid_metrics
+
 
 SELECTED_RADIO = "radio.dashboard.selected"
 CONNECTION_EVENTS = {"connected", "reconnected", "lost", "failed", "disconnected", "removed"}
@@ -135,6 +137,7 @@ class DashboardStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self._tracking_purge_at = 0
+        self._weather_purge_at = 0
         initial = {"profiles": {}, "preferences": {}, "inboxes": {}, "migrations": []}
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS dashboard (revision INTEGER NOT NULL, value TEXT NOT NULL)")
@@ -156,6 +159,16 @@ class DashboardStore:
                 PRIMARY KEY (radio, bucket)
             ) WITHOUT ROWID""")
             db.execute("CREATE INDEX IF NOT EXISTS radio_telemetry_time ON radio_telemetry (time)")
+            db.execute("""CREATE TABLE IF NOT EXISTS weather_nodes (
+                id TEXT PRIMARY KEY, label TEXT, last_heard REAL NOT NULL, last_reading REAL,
+                latest TEXT NOT NULL
+            ) WITHOUT ROWID""")
+            db.execute("""CREATE TABLE IF NOT EXISTS weather_reports (
+                node_id TEXT NOT NULL, report_id TEXT NOT NULL, timestamp REAL NOT NULL, metrics TEXT NOT NULL,
+                PRIMARY KEY (node_id, report_id)
+            ) WITHOUT ROWID""")
+            db.execute("CREATE INDEX IF NOT EXISTS weather_report_time ON weather_reports (node_id, timestamp)")
+            db.execute("CREATE INDEX IF NOT EXISTS weather_retention_time ON weather_reports (timestamp)")
             db.execute("""CREATE TABLE IF NOT EXISTS watched_trackers (
                 id TEXT PRIMARY KEY, label TEXT NOT NULL, stale_minutes INTEGER NOT NULL,
                 retention_days INTEGER NOT NULL, last_heard REAL, battery_percent INTEGER, battery_at REAL
@@ -318,6 +331,77 @@ class DashboardStore:
                 WHERE radio=? AND bucket BETWEEN ? AND ? AND time BETWEEN ? AND ? ORDER BY bucket""",
                 (radio, start // TELEMETRY_BUCKET_MS, end // TELEMETRY_BUCKET_MS, start, end))
             return [{"time": stamp, **json.loads(data)} for stamp, data in rows]
+
+    def record_weather(self, report):
+        if report is None:
+            return
+        node_id = tracking_id(report["id"])
+        metrics = valid_metrics(report.get("metrics"))
+        if not metrics:
+            return
+        stamp, heard = tracking_time(report["timestamp"]), tracking_time(report["received_at"])
+        reading = stamp if metrics.keys() & ENVIRONMENT_FIELDS else None
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT label, last_heard, last_reading, latest FROM weather_nodes WHERE id=?",
+                             (node_id,)).fetchone()
+            label, last_heard, last_reading, latest = row if row else (None, 0, None, "{}")
+            if db.execute("SELECT 1 FROM weather_reports WHERE node_id=? AND report_id=?",
+                          (node_id, report["report_id"])).fetchone():
+                db.execute("UPDATE weather_nodes SET last_heard=MAX(last_heard, ?) WHERE id=?", (heard, node_id))
+                return
+            latest = json.loads(latest)
+            for field, value in metrics.items():
+                if field not in latest or stamp >= latest[field]["timestamp"]:
+                    latest[field] = {"value": value, "timestamp": stamp}
+            if reading is not None:
+                last_reading = max(last_reading or 0, reading)
+            if report.get("label") and heard >= last_heard:
+                label = report["label"]
+            db.execute("""INSERT INTO weather_nodes VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET label=excluded.label, last_heard=excluded.last_heard,
+                last_reading=excluded.last_reading, latest=excluded.latest""",
+                (node_id, label, max(last_heard, heard), last_reading, encode(latest)))
+            db.execute("INSERT OR IGNORE INTO weather_reports VALUES (?, ?, ?, ?)",
+                       (node_id, report["report_id"], stamp, encode(metrics)))
+            db.execute("DELETE FROM weather_reports WHERE node_id=? AND timestamp < ?",
+                       (node_id, time.time() - 30 * DAY_SECONDS))
+
+    def weather_snapshot(self, hours=24, *, include_history=True):
+        if type(hours) is not int or hours not in (24, 168, 720):
+            raise ValueError("Choose a weather history range of 24 hours, 7 days, or 30 days.")
+        now = time.time()
+        cutoff = now - hours * 3600
+        if now >= self._weather_purge_at:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("DELETE FROM weather_reports WHERE timestamp < ?", (now - 30 * DAY_SECONDS,))
+            self._weather_purge_at = now + 3600
+        nodes = []
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            for node_id, label, heard, reading, latest in db.execute("""SELECT id, label, last_heard,
+                last_reading, latest FROM weather_nodes WHERE last_reading IS NOT NULL ORDER BY label, id"""):
+                protocol, identifier = node_id.split(":", 1)
+                row = {"id": node_id, "protocol": protocol, "node_id": identifier,
+                       "label": label or identifier[:12], "last_heard": heard, "last_reading": reading,
+                       "latest": json.loads(latest), "history": []}
+                if include_history:
+                    count, = db.execute("SELECT COUNT(*) FROM weather_reports WHERE node_id=? AND timestamp>=?",
+                                        (node_id, cutoff)).fetchone()
+                    if count > 20000:
+                        # Sample evenly across the full selected range while including the first and last reports.
+                        entries = db.execute("""WITH numbered AS (
+                            SELECT timestamp, metrics, ROW_NUMBER() OVER (ORDER BY timestamp, report_id) AS n
+                            FROM weather_reports WHERE node_id=? AND timestamp>=?)
+                            SELECT timestamp, metrics FROM numbered WHERE n=1 OR n=? OR n%?=0 ORDER BY n""",
+                            (node_id, cutoff, count, math.ceil(count / 20000))).fetchall()
+                    else:
+                        entries = db.execute("""SELECT timestamp, metrics FROM weather_reports WHERE node_id=?
+                            AND timestamp>=? ORDER BY timestamp, report_id""", (node_id, cutoff)).fetchall()
+                    row["history"] = [{"timestamp": stamp, "metrics": json.loads(metrics)} for stamp, metrics in entries]
+                    row["history_sampled"] = count > 20000
+                nodes.append(row)
+        return {"nodes": nodes}
 
     def save_tracker(self, tracker_id, label, stale_minutes=15, retention_days=7):
         tracker_id = tracking_id(tracker_id)

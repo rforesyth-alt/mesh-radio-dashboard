@@ -361,6 +361,17 @@ Source archives for the bundled Meshtastic and Certifi packages are in
 The map uses [Leaflet](https://leafletjs.com) 1.9.4, included unmodified
 in `vendor/leaflet` with its BSD 2-Clause license.
 
+## Weather telemetry
+
+Open **Weather** to view environmental readings from MeshCore and Meshtastic
+nodes across connected receivers. MRT journals Meshtastic environment reports
+received over LoRa and periodically requests telemetry from saved MeshCore
+sensor contacts. Supported readings have 24-hour, 7-day and 30-day histories,
+with current measurements available on the Nearby nodes map and in Operator
+Mode. MeshCore telemetry access and the available measurements depend on the
+sensor's firmware and configuration. See the [User Guide](USER-GUIDE.md#weather)
+for setup and history details.
+
 ## License
 
 The dashboard source is licensed under the GNU General Public License,

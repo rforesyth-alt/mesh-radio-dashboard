@@ -45,6 +45,7 @@ from meshtastic_settings import EditableSettingsReadError, editable_settings, fi
 from meshtastic_trace import trace_meshtastic
 from radio_diagnostics import MeshCoreInboxLog, MeshCoreInboxReader, RadioDiagnostics, meshcore_packet, meshtastic_packet
 from radio_tracking import meshcore_position_report, meshtastic_position_report, meshtastic_tracker_id
+from radio_weather import meshcore_weather_report, meshtastic_weather_report
 from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
 from dashboard_store import DashboardStore, tracking_id
 from channel_library import ACTIONS as CHANNEL_LIBRARY_ACTIONS, ChannelLibrary, save_manual_channel
@@ -135,6 +136,10 @@ room_sessions = {}
 pending_meshcore_messages = {}
 watched_trackers = frozenset()
 tracking_preferences_lock = threading.Lock()
+WEATHER_POLL_SECONDS = 300
+weather_polls = {}
+weather_due = {}
+weather_active_requests = set()
 diagnostics = RadioDiagnostics()
 meshcore_inbox_log = MeshCoreInboxLog(DATA_DIR / "meshcore-inbox.log")
 dashboard = None
@@ -186,6 +191,10 @@ def connected(key):
 
 async def close(key):
     direct_trace_routes.pop(key, None)
+    task = weather_polls.pop(key, None)
+    if task is not None and task is not asyncio.current_task():
+        task.cancel()
+    weather_due.pop(key, None)
     contact_rosters.pop(key, None)
     room_sessions.pop(key, None)
     await release(radios.pop(key, None))
@@ -386,6 +395,11 @@ async def open_radio(key):
             if watched_trackers and radios.get(key) is radio:
                 await asyncio.to_thread(track_meshcore_packet, key, event.payload)
         radio.subscribe(EventType.RX_LOG_DATA, receive_tracking_advert, attribute_filters={"payload_type": 4})
+        async def receive_weather(event):
+            if radios.get(key) is radio:
+                await record_meshcore_weather_event(key, radio, event.payload)
+        radio.subscribe(EventType.TELEMETRY_RESPONSE, receive_weather)
+        radio.subscribe(EventType.PUSHED_TELEMETRY, receive_weather)
     if target is None:
         connection_targets[endpoint] = ConnectionTarget(key)
         record_connection_event(key, "connected")
@@ -406,6 +420,7 @@ async def open_meshtastic(key):
     def on_packet(packet):
         diagnostics.record_packet(key, meshtastic_packet(packet))
         track_meshtastic_packet(key, packet)
+        record_meshtastic_weather(key, packet)
     # Texts not read yet stay queued for the next connection to this radio.
     messages = meshtastic_inboxes.setdefault(key, Queue())
     opened = concurrent.futures.Future()
@@ -548,6 +563,13 @@ async def watch_connections():
                 target.retry_at = 0.0
             elif not target.port_missing and now >= target.retry_at and not locks.setdefault(endpoint, asyncio.Lock()).locked():
                 target.task = asyncio.create_task(retry_connection(endpoint, target))
+        for key in tuple(radios):
+            if key[0] != "meshcore" or not connected(key) or skip_background_read(key) or now < weather_due.get(key, 0):
+                continue
+            task = weather_polls.get(key)
+            if task is None or task.done():
+                weather_due[key] = now + WEATHER_POLL_SECONDS
+                weather_polls[key] = asyncio.create_task(poll_meshcore_weather(key))
         ble_targets = [target for target in connection_targets.values() if target.key[1] == "ble"]
         if not (any(key[1] == "ble" for key in connecting) or
                 any(target.task and not target.task.done() for target in ble_targets)):
@@ -886,6 +908,135 @@ def track_meshcore_packet(key, payload):
     if report := meshcore_position_report(payload.get("payload"), node_key, received_at):
         tracker, point = report
         record_tracking_observation(key, tracker, point, received_at)
+
+
+def save_weather(report):
+    if dashboard is not None and report:
+        try:
+            dashboard.record_weather(report)
+        except Exception as error:
+            print(f"Could not save weather telemetry: {type(error).__name__}", file=sys.stderr, flush=True)
+
+
+def record_meshtastic_weather(key, packet):
+    if dashboard is None:
+        return
+    device = radios.get(key)
+    interface = getattr(device, "interface", None)
+    nodes = getattr(interface, "nodesByNum", None) or {}
+    sender = packet.get("from") if isinstance(packet, dict) else None
+    entry = nodes.get(sender, {}) if type(sender) is int else {}
+    user = entry.get("user", {}) if isinstance(entry, dict) else {}
+    label = user.get("longName") or user.get("shortName") if isinstance(user, dict) else None
+    save_weather(meshtastic_weather_report(packet, int(time()), label))
+
+
+def meshcore_weather_contact(roster, prefix):
+    if not isinstance(prefix, str) or not re.fullmatch(r"[a-fA-F0-9]{12}", prefix):
+        return None
+    matches = [(public_key, contact) for public_key, contact in roster.items()
+               if isinstance(public_key, str) and re.fullmatch(r"[a-fA-F0-9]{64}", public_key)
+               and public_key.lower().startswith(prefix.lower()) and isinstance(contact, dict)]
+    return matches[0] if len(matches) == 1 else None
+
+
+async def record_meshcore_weather_event(key, device, payload):
+    if dashboard is None or not isinstance(payload, dict):
+        return
+    # The poll records its own tagged reply. Other responses and subscribed pushes
+    # are attributed only when the complete contact roster resolves the prefix.
+    prefix = payload.get("pubkey_pre") or payload.get("pubkey_prefix")
+    if "tag" in payload and "timestamp" not in payload and isinstance(prefix, str) and (key, prefix.lower()) in weather_active_requests:
+        return
+    roster = recent_contact_roster(key, device) or getattr(device, "contacts", {})
+    if not isinstance(roster, dict):
+        return
+    match = meshcore_weather_contact(roster, prefix)
+    if match:
+        public_key, contact = match
+        report = meshcore_weather_report(public_key, payload, int(time()), contact.get("adv_name"))
+        await asyncio.to_thread(save_weather, report)
+
+
+async def request_meshcore_weather(key, device, public_key, contact):
+    """Use the SDK's tracked reply and retain the complete LPP payload, including extensions."""
+    prefix = public_key[:12].lower()
+    request = (key, prefix)
+    response = None
+
+    def collect(event):
+        nonlocal response
+        if isinstance(event.payload, dict) and "tag" in event.payload:
+            response = event.payload
+
+    subscription = device.subscribe(EventType.TELEMETRY_RESPONSE, collect,
+                                    attribute_filters={"pubkey_prefix": prefix})
+    weather_active_requests.add(request)
+    try:
+        readings = await asyncio.wait_for(device.commands.req_telemetry_sync(bytes.fromhex(public_key), timeout=15), 20)
+        # The SDK's normal return contains only decoded readings. Its matching
+        # event also contains the undecoded tail, used by weather extensions.
+        payload = response if response is not None and (readings is None or response.get("lpp") == readings) else {"lpp": readings}
+        return meshcore_weather_report(public_key, payload, int(time()), contact.get("adv_name"))
+    finally:
+        weather_active_requests.discard(request)
+        device.unsubscribe(subscription)
+
+
+async def read_meshcore_weather(key, public_key):
+    if key[0] != "meshcore":
+        raise ValueError("Choose a MeshCore receiver.")
+    lock = locks.setdefault(key[1:], asyncio.Lock())
+    async with lock:
+        if not connected(key):
+            raise ValueError("Connect this radio before requesting telemetry.")
+        device = radios[key]
+        roster = await read_room_contacts(device, timeout=15)
+        remember_contact_roster(key, device, roster)
+        match = meshcore_weather_contact(roster, public_key[:12])
+        if match is None or match[0].lower() != public_key.lower():
+            raise ValueError("Save this sensor as a contact on the receiver first.")
+        await recover_meshcore_scope(device.commands, ":".join(key))
+        report = await request_meshcore_weather(key, device, *match)
+    if report is None:
+        raise ValueError("The node did not return supported telemetry. Check its access permissions and firmware.")
+    await asyncio.to_thread(dashboard.record_weather, report)
+    return {"id": report["id"], "metrics": report["metrics"]}
+
+
+async def poll_meshcore_weather(key):
+    """Periodically request telemetry from saved sensor contacts, releasing the link between nodes."""
+    if dashboard is None:
+        return
+    device = radios.get(key)
+    lock = locks.setdefault(key[1:], asyncio.Lock())
+    try:
+        async with lock:
+            if not connected(key) or radios.get(key) is not device or skip_background_read(key):
+                return
+            roster = await read_room_contacts(device, timeout=15)
+            remember_contact_roster(key, device, roster)
+        known = await asyncio.to_thread(dashboard.weather_snapshot, 24, include_history=False)
+        weather_ids = {node["node_id"] for node in known["nodes"] if node["protocol"] == "meshcore"}
+        candidates = [(public_key, contact) for public_key, contact in roster.items()
+                      if isinstance(contact, dict) and isinstance(public_key, str)
+                      and re.fullmatch(r"[a-fA-F0-9]{64}", public_key)
+                      and (contact.get("type") == 4 or public_key.lower() in weather_ids)]
+        for public_key, contact in candidates:
+            if meshcore_weather_contact(roster, public_key[:12]) is None:
+                continue
+            async with lock:
+                if not connected(key) or radios.get(key) is not device or skip_background_read(key):
+                    return
+                await recover_meshcore_scope(device.commands, ":".join(key))
+                try:
+                    report = await request_meshcore_weather(key, device, public_key, contact)
+                except (TimeoutError, OSError, RuntimeError):
+                    continue
+            await asyncio.to_thread(save_weather, report)
+            await asyncio.sleep(1)
+    except (OSError, RuntimeError, TimeoutError, AttributeError, ValueError) as error:
+        print(f"Could not read MeshCore weather telemetry: {type(error).__name__}", file=sys.stderr, flush=True)
 
 
 async def discover_tracking_candidates(key):
@@ -1959,6 +2110,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(dashboard.snapshot(int(since) if since is not None else None))
             except (ValueError, TypeError):
                 return self.reply({"error": "Invalid dashboard revision."}, 400)
+        if parsed.path == "/api/weather":
+            params = parse_qs(parsed.query)
+            try:
+                hours = int(params.get("hours", ["24"])[0])
+                return self.reply(dashboard.weather_snapshot(hours, include_history=params.get("history", ["1"])[0] != "0"))
+            except (ValueError, TypeError) as error:
+                return self.reply({"error": str(error)}, 400)
         if parsed.path == "/api/tracking":
             raw_hours = parse_qs(parsed.query).get("hours", ["24"])[0]
             if raw_hours not in {"1", "24", "168"}:
@@ -2062,7 +2220,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"accepted": True}, 202)
             except (AttributeError, ValueError, UpdateError) as error:
                 return self.reply({"error": str(error)}, 400)
-        if self.path not in {"/api/action", "/api/dashboard-state", "/api/room-host", "/api/tracking"}:
+        if self.path not in {"/api/action", "/api/dashboard-state", "/api/room-host", "/api/tracking", "/api/weather"}:
             return self.reply({"error": "Route unavailable."}, 404)
         length_limit = 32 * 1024 * 1024 if self.path == "/api/dashboard-state" else 8192
         try:
@@ -2079,6 +2237,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def apply_request(self, request):
         try:
+            if self.path == "/api/weather":
+                key = profile(request.get("radio"))
+                public_key = request.get("node_id")
+                if not isinstance(public_key, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", public_key):
+                    raise ValueError("Choose a saved MeshCore sensor with a full public key.")
+                work = asyncio.run_coroutine_threadsafe(read_meshcore_weather(key, public_key.lower()), loop)
+                try:
+                    return self.reply(work.result(timeout=45))
+                except TimeoutError:
+                    work.cancel()
+                    return self.reply({"error": "Weather telemetry did not arrive in time."}, 504)
             if self.path == "/api/tracking":
                 return self.reply(tracking_request(request))
             if self.path == "/api/room-host":

@@ -1,4 +1,4 @@
-# Mesh Radio Tool v1.4 User Guide
+# Mesh Radio Tool v1.5 User Guide
 
 Radio controls and readings depend on firmware, hardware, and connection type.
 
@@ -11,6 +11,7 @@ Radio controls and readings depend on firmware, hardware, and connection type.
 | **Channels** | Inspect radio slots and manage the saved channel library. |
 | **Nearby nodes** | Discover or inspect nodes in a list and view reported positions on a map. |
 | **Tracking** | Follow selected trackers, check their last position, and view saved trails. |
+| **Weather** | View current and historical environmental telemetry from MeshCore and Meshtastic weather nodes. |
 | **Readings** | Inspect the selected radio's measurements and request specific values. |
 | **Contacts** | Search the selected radio's contacts, filter by node type, and run supported contact commands. |
 | **Settings** | Read configuration across radios and edit settings on the selected radio. |
@@ -100,6 +101,14 @@ Conversations in **Messages** and **Operator Mode** follow the order MRT logs se
 2. Select a tracker to see its position and receiving radios. **Follow** keeps the selected tracker in view. Switch between **1 hour**, **24 hours**, and **7 days** to review the trail. Gaps in reporting break the trail. Approximate positions show an area of uncertainty.
 3. MRT records Meshtastic position packets and signed MeshCore adverts with coordinates from connected receivers, even when the browser tab is closed while the dashboard service keeps running. Some adverts carry manually set coordinates. A saved position is marked as cached until a new report arrives. **Last heard** may be more recent than the last position. Meshtastic battery, speed, and altitude appear when the tracker sends the corresponding data.
 4. MRT stores tracker history on the computer for watched devices. The default is seven days, with longer retention configurable per tracker. **Clear history** erases positions already recorded for that tracker. **Stop tracking** also stops recording it. Turning on the street map requests tiles for the viewed area from OpenStreetMap.
+
+## Weather
+
+1. Connect a receiver and open **Weather**. Meshtastic nodes appear after they send supported environmental telemetry over LoRa. The sensor must have environmental measurement and reporting enabled in its firmware.
+2. MeshCore sensor contacts are queried approximately every five minutes while a receiver is connected. If a saved contact with another role has environment sensors, expand its details in **Nearby nodes** and choose **Read weather** to request its telemetry. A successful weather reply adds it to future polling. The sensor must permit telemetry requests from your companion. Readings sent through an existing MeshCore telemetry subscription are also recorded when the sender can be resolved to a saved contact.
+3. Choose a weather node to see its latest temperature, humidity, pressure, wind, rain, and battery measurements as available. Each measurement shows its own time. **Last weather reading** tracks environmental measurements and **Last telemetry** includes separate battery reports. MeshCore SAR-compatible wind and rain extensions are supported, with rain shown as its reported accumulation because the wire format has no time period. Meshtastic rain reports include their one-hour or 24-hour period when supplied.
+4. Choose **24 hours**, **7 days**, or **30 days** and select a measurement to see its history chart. Expand **View recorded values** for the latest 500 readings in that range. Very dense histories are sampled evenly for display. The service retains 30 days of timestamped history on your computer and preserves the latest known measurements. Collection continues while the dashboard service is running, including when the browser is closed.
+5. In **Nearby nodes → Map**, open a weather node's pin to see its readings or choose **View weather** to open its history. A node needs a reported location to appear on the map. In **Operator Mode**, expand **Live weather** for readings across both protocols.
 
 ## Readings
 
