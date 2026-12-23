@@ -285,7 +285,7 @@ class HttpTest(unittest.TestCase):
         tracker_id = "meshtastic:!00112233"
         now = int(bridge.time())
         with mock.patch.object(bridge, "tracker_discovery", bridge.TrackerDiscovery()):
-            bridge.tracker_discovery.observe(tracker_id, "meshtastic:usb:COM3", now, reason="Tracker role", label="QA discovered")
+            bridge.tracker_discovery.observe(tracker_id, "meshtastic:usb:COM3", now, role="Tracker", reason="Tracker role", label="QA discovered")
             status, body = self.request("GET", endpoint, headers=headers)
             self.assertEqual(status.status, 200)
             self.assertEqual(json.loads(body)["discovered"][0]["id"], tracker_id)
@@ -2386,6 +2386,7 @@ class AutomaticTrackerDiscoveryTest(unittest.TestCase):
         row, = bridge.tracker_discovery.snapshot(self.now)
         self.assertEqual(row["label"], "Hiker")
         self.assertEqual(row["role"], "Tracker")
+        self.assertEqual(row["classification"], "tracker")
         self.assertEqual(row["battery_percent"], 65)
         self.assertEqual(row["latest"]["lat"], 29.45)
         self.assertEqual(self.store.tracking_snapshot(), {"trackers": []})
@@ -2408,6 +2409,7 @@ class AutomaticTrackerDiscoveryTest(unittest.TestCase):
         row, = bridge.tracker_discovery.snapshot(self.now)
         self.assertEqual(row["label"], "Hill tracker")
         self.assertEqual(row["reason"], "Sensor advert")
+        self.assertEqual(row["classification"], "possible_tracker")
         self.assertEqual(row["latest"]["lat"], 29.45)
         self.assertEqual(self.store.tracking_snapshot(), {"trackers": []})
 
@@ -2424,3 +2426,54 @@ class AutomaticTrackerDiscoveryTest(unittest.TestCase):
         bridge.observe_meshcore_tracker_roster(("meshcore", "usb", "COM4"), {TRACKER_PUBLIC_KEY: {
             "type": 4, "adv_name": "Cached sensor", "last_advert": self.now - 60, "adv_lat": 0, "adv_lon": 0}})
         self.assertEqual(len(bridge.tracker_discovery.snapshot(self.now)), 2)
+
+    def test_meshtastic_position_nodes_are_not_configured_trackers_and_role_changes_apply(self):
+        key = ("meshtastic", "usb", "COM3")
+        for sender, role in ((1, "CLIENT"), (2, 2), (3, "REPEATER"), (4, "SENSOR"),
+                             (5, "TRACKER"), (6, 10), (7, None)):
+            bridge.track_meshtastic_packet(key, {"from": sender, "id": sender, "decoded": {
+                "portnum": "POSITION_APP", "position": {"latitudeI": 295000000, "longitudeI": -985000000}}})
+            if role is not None:
+                bridge.track_meshtastic_packet(key, {"from": sender, "decoded": {
+                    "portnum": "NODEINFO_APP", "user": {"role": role, "longName": str(sender)}}})
+        rows = {row["id"]: row for row in bridge.tracker_discovery.snapshot(self.now)}
+        self.assertEqual([rows[f"meshtastic:!{i:08x}"]["classification"] for i in range(1, 8)],
+                         ["other", "other", "other", "other", "tracker", "tracker", "unknown"])
+        self.assertEqual(rows["meshtastic:!00000002"]["role"], "Router")
+        # A live User message omitting the default role is CLIENT, not a tracker.
+        bridge.track_meshtastic_packet(key, {"from": 5, "decoded": {
+            "portnum": "NODEINFO_APP", "user": {"longName": "Former tracker"}}})
+        former = bridge.tracker_discovery.get("meshtastic:!00000005", self.now)
+        self.assertEqual((former["classification"], former["role"]), ("other", "Client"))
+        self.assertIsNotNone(former["latest"])
+        # An old cached role must not promote the device again.
+        bridge.observe_meshtastic_tracker_cache(key, [{"id": "!00000005", "role": "TRACKER",
+            "last_heard": self.now, "details": {}}])
+        self.assertEqual(bridge.tracker_discovery.get(former["id"], self.now)["classification"], "other")
+
+    def test_meshcore_roles_distinguish_sensors_from_position_reporting_radios(self):
+        key = ("meshcore", "usb", "COM4")
+        for role, expected in ((1, "other"), (2, "other"), (3, "other"), (4, "possible_tracker")):
+            raw = advert(bytes([0x90 | role]) + pack("<ii", 29500000, -98500000) + b"Test", time=self.now)
+            bridge.track_meshcore_packet(key, {"adv_key": TRACKER_PUBLIC_KEY, "payload": raw})
+            row, = bridge.tracker_discovery.snapshot(self.now)
+            self.assertEqual(row["classification"], expected)
+        bridge.observe_meshcore_tracker_roster(key, {"aa" * 32: {"type": 2, "adv_name": "Repeater",
+            "last_advert": self.now, "adv_lat": 29.5, "adv_lon": -98.5}})
+        cached = bridge.tracker_discovery.get("meshcore:" + "aa" * 32, self.now)
+        self.assertEqual((cached["role"], cached["classification"]), ("Repeater", "other"))
+
+    def test_incomplete_cache_cannot_override_explicit_tracker_role_from_another_receiver(self):
+        first = ("meshtastic", "usb", "COM3")
+        second = ("meshtastic", "usb", "COM4")
+        record = {"id": "!10203042", "last_heard": self.now - 4, "role": "TRACKER",
+                  "details": {"user": {"id": "!10203042", "role": "TRACKER"},
+                              "position": {"latitudeI": 295000000, "longitudeI": -985000000}}}
+        missing = {**record, "last_heard": self.now, "role": None,
+                   "details": {**record["details"], "user": {"id": "!10203042"}}}
+        bridge.observe_meshtastic_tracker_cache(first, [missing])
+        bridge.observe_meshtastic_tracker_cache(second, [record])
+        bridge.observe_meshtastic_tracker_cache(first, [missing])
+        row, = bridge.tracker_discovery.snapshot(self.now)
+        self.assertEqual((row["role"], row["classification"]), ("Tracker", "tracker"))
+        self.assertEqual(len(row["receivers"]), 2)

@@ -45,7 +45,8 @@ from meshtastic_settings import EditableSettingsReadError, editable_settings, fi
 from meshtastic_trace import trace_meshtastic
 from radio_diagnostics import MeshCoreInboxLog, MeshCoreInboxReader, RadioDiagnostics, meshcore_packet, meshtastic_packet
 from radio_tracking import (TrackerDiscovery, meshcore_position_report, meshcore_tracker_observation,
-                            meshtastic_position_report, meshtastic_tracker_id)
+                            meshtastic_discovery_role, meshtastic_position_report, meshtastic_tracker_id,
+                            tracker_discovery_kind)
 from radio_weather import meshcore_weather_report, meshtastic_weather_report
 from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
 from dashboard_store import DashboardStore, tracking_id
@@ -917,14 +918,16 @@ def track_meshtastic_packet(key, packet):
     nodes = getattr(getattr(device, "interface", None), "nodesByNum", None) or {}
     entry = nodes.get(packet.get("from"), {})
     entry = entry if isinstance(entry, dict) else {}
-    user = decoded.get("user") if decoded.get("portnum") == "NODEINFO_APP" else entry.get("user", {})
+    identity_packet = decoded.get("portnum") == "NODEINFO_APP"
+    user = decoded.get("user") if identity_packet else entry.get("user", {})
     user = user if isinstance(user, dict) else {}
-    role = meshtastic_tracker_role(user.get("role"))
+    # CLIENT is protobuf's default role and can be omitted from a real User message.
+    role = meshtastic_discovery_role(user.get("role", "CLIENT") if identity_packet and user else user.get("role"))
     point = report[1] if report else None
-    discovery_reason = "Tracker role" if role else "Position report" if point else None
+    discovery_reason = "Position report" if point else "Tracker role" if tracker_discovery_kind("meshtastic", role) == "tracker" else None
     tracker_discovery.observe(tracker, ":".join(key), received_at, point=point, reason=discovery_reason,
                               role=role, label=user.get("longName") or user.get("shortName"),
-                              battery_percent=battery, battery_v=voltage)
+                              battery_percent=battery, battery_v=voltage, role_cached=not identity_packet)
     if tracker in watched_trackers:
         record_tracking_observation(key, tracker, point, received_at, battery_percent=battery)
 
@@ -937,19 +940,11 @@ def track_meshcore_packet(key, payload):
     received_at = received_at if type(received_at) is int and received_at > 0 else int(time())
     if report := meshcore_tracker_observation(payload.get("payload"), node_key, received_at):
         tracker, point, role, label = report
-        reason = "Sensor advert" if role == 4 else "Position advert" if point and role == 1 else None
+        reason = "Sensor advert" if role == 4 else "Position advert" if point else None
         tracker_discovery.observe(tracker, ":".join(key), received_at, point=point, reason=reason,
                                   role=DISCOVERY_TYPES.get(role), label=label)
         if tracker in watched_trackers:
             record_tracking_observation(key, tracker, point, received_at)
-
-
-def meshtastic_tracker_role(role):
-    if role in ("TRACKER", 5):
-        return "Tracker"
-    if role in ("TAK_TRACKER", 10):
-        return "TAK tracker"
-    return None
 
 
 def cached_discovery_point(point, heard, stamp=None):
@@ -969,10 +964,9 @@ def observe_meshcore_tracker_roster(key, roster):
             continue
         role = contact.get("type")
         point = cached_discovery_point(map_point(contact.get("adv_lat"), contact.get("adv_lon")), heard)
-        reason = "Known sensor contact" if role == 4 else "Known position contact" if role == 1 and point else None
-        if reason:
-            tracker_discovery.observe("meshcore:" + public_key.lower(), ":".join(key), heard, point=point,
-                                      reason=reason, label=contact.get("adv_name"), role=DISCOVERY_TYPES.get(role), cached=True)
+        reason = "Known sensor contact" if role == 4 else "Known position contact" if point else None
+        tracker_discovery.observe("meshcore:" + public_key.lower(), ":".join(key), heard, point=point,
+                                  reason=reason, label=contact.get("adv_name"), role=DISCOVERY_TYPES.get(role), cached=True)
 
 
 def observe_meshtastic_tracker_cache(key, nodes):
@@ -991,13 +985,13 @@ def observe_meshtastic_tracker_cache(key, nodes):
         position = details.get("position")
         position = position if isinstance(position, dict) and position.get("precisionBits") != 0 else {}
         point = cached_discovery_point(meshtastic_place(position), heard, position.get("timestamp"))
-        role = meshtastic_tracker_role(node.get("role"))
-        reason = "Known tracker role" if role else "Known position report" if point else None
-        if reason:
-            metrics = details.get("deviceMetrics") or {}
-            tracker_discovery.observe(identifier, ":".join(key), heard, point=point, role=role, reason=reason,
-                                      label=node.get("name"), battery_percent=metrics.get("batteryLevel"),
-                                      battery_v=metrics.get("voltage"), cached=True)
+        # An incomplete cached User record can omit a role even when another receiver knows it.
+        role = meshtastic_discovery_role(node.get("role"))
+        reason = "Known tracker role" if tracker_discovery_kind("meshtastic", role) == "tracker" else "Known position report" if point else None
+        metrics = details.get("deviceMetrics") or {}
+        tracker_discovery.observe(identifier, ":".join(key), heard, point=point, role=role, reason=reason,
+                                  label=node.get("name"), battery_percent=metrics.get("batteryLevel"),
+                                  battery_v=metrics.get("voltage"), cached=True)
 
 
 async def scan_meshtastic_tracker_cache(key):

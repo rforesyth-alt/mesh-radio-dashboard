@@ -949,11 +949,18 @@ main{padding-block:18px}
 .tracking-watchlist .tracking-state{justify-self:start;padding:2px 6px}
 .discovered-tracker-section{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
 .discovered-tracker-section h3{display:flex;gap:6px;align-items:baseline;justify-content:space-between}
+.discovered-tracker-filter{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:.8rem;color:var(--muted)}
 .discovered-tracker-list{list-style:none;display:grid;gap:8px;margin:0;padding:2px;max-height:52vh;overflow:auto}
-.discovered-tracker-card{border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
-.discovered-tracker-card strong{font-size:.95rem}
+.discovered-tracker-card{border:1px solid var(--line);border-radius:8px;padding:4px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}
+.discovered-tracker-card strong{font-size:.9rem}
 .discovered-tracker-card small{display:block;color:var(--muted);font-size:.8rem}
-.discovered-tracker-card button{justify-self:start;padding:6px 12px;min-height:36px}
+.discovered-tracker-toggle{display:grid;grid-template-columns:10px minmax(0,1fr);align-items:center;gap:6px;min-width:0;text-align:left;padding:4px 6px;min-height:36px;background:transparent;border-color:transparent}
+.discovered-tracker-toggle::before{content:'';width:6px;height:6px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg)}
+.discovered-tracker-toggle[aria-expanded="true"]::before{transform:rotate(45deg)}
+.discovered-tracker-summary{min-width:0;display:grid;gap:2px}
+.discovered-tracker-summary strong,.discovered-tracker-summary small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.discovered-tracker-action{padding:5px 9px;min-height:36px}
+.discovered-tracker-details{grid-column:1 / -1;display:grid;gap:5px;padding:8px;border-top:1px solid var(--line)}
 
 .tracking-map-header label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
 .tracking-map-header select{width:auto}
@@ -1492,7 +1499,8 @@ main{padding-block:18px}
       <ul id="trackingList" class="tracking-watchlist"></ul>
       <section class="discovered-tracker-section" aria-labelledby="discoveredTrackerHeading">
         <h3 id="discoveredTrackerHeading">Discovered trackers <small id="discoveredTrackerCount" class="muted" aria-live="polite"></small></h3>
-        <p class="muted" id="discoveredTrackerEmpty">Connect a radio to discover trackers and nodes reporting positions automatically.</p>
+        <label class="discovered-tracker-filter"><input type="checkbox" id="discoveredShowOther">Show other position nodes</label>
+        <p class="muted" id="discoveredTrackerEmpty">Connect a radio to discover trackers automatically.</p>
         <ul id="discoveredTrackerList" class="discovered-tracker-list"></ul>
       </section>
     </aside>
@@ -1505,7 +1513,7 @@ main{padding-block:18px}
         </select>
         <button id="trackingFit" type="button" disabled>Fit nodes</button>
         <label for="trackingFollow"><input type="checkbox" id="trackingFollow">Follow selected</label>
-        <label for="trackingStreet"><input type="checkbox" id="trackingStreet">Street map</label>
+        <label for="trackingStreet"><input type="checkbox" id="trackingStreet" checked>Street map</label>
       </div>
       <div id="trackingMap" role="region" aria-label="Map of tracked devices"></div>
       <p id="trackingMapNote" class="muted"></p>
@@ -8489,6 +8497,8 @@ let trackingRequest=0,trackingLoading=false,trackingMutating=false;
 let trackingCandidates=[],trackingDraft=null,trackingDialogBusy=false;
 const trackingRows=new Map();
 const trackingDialog=$('trackingDialog');
+const trackingStreetPreference='radio.dashboard.trackingStreet';
+$('trackingStreet').checked=localStorage.getItem(trackingStreetPreference)!=='false';
 
 function trackingId(protocol,nodeId){
   if(typeof nodeId!=='string')return null;
@@ -8641,6 +8651,13 @@ function updateTrackingTiles(hasLocation){
       drawTrackingMap(selectedTracker());
     }).addTo(trackingMap);
 }
+function visibleDiscoveredTrackers(){
+  const showOther=$('discoveredShowOther').checked;
+  const rank=node=>node.classification==='tracker'?0:node.classification==='possible_tracker'?1:2;
+  return (trackingSnapshot.discovered??[]).filter(node=>rank(node)<2||
+    (showOther&&Number.isFinite(node.latest?.lat)&&Number.isFinite(node.latest?.lon)))
+    .sort((a,b)=>rank(a)-rank(b));
+}
 function drawTrackingMap(tracker){
   const note=$('trackingMapNote');
   if(!trackingMap){
@@ -8648,7 +8665,7 @@ function drawTrackingMap(tracker){
     return;
   }
   const positions=trackingSnapshot.trackers.filter(item=>Number.isFinite(item.latest?.lat)&&Number.isFinite(item.latest?.lon));
-  const discovered=(trackingSnapshot.discovered??[]).filter(item=>Number.isFinite(item.latest?.lat)&&Number.isFinite(item.latest?.lon));
+  const discovered=visibleDiscoveredTrackers().filter(item=>Number.isFinite(item.latest?.lat)&&Number.isFinite(item.latest?.lon));
   const mapNodes=[...positions,...discovered];
   $('trackingFit').disabled=!mapNodes.length;
   const history=tracker?.history??[];
@@ -8714,7 +8731,10 @@ function openDiscoveredTracker(node){
   openTrackingDialog(node,receiver);
 }
 function discoveredTrackerFacts(node){
-  const parts=[node.reason];
+  const classification=node.classification==='tracker'?'Configured tracker role':
+    node.classification==='possible_tracker'?'Possible tracker — MeshCore sensor role does not establish tracking purpose':
+    node.classification==='other'?'Position node — not a tracker role':'Position node — role not confirmed';
+  const parts=[classification,node.reason];
   if(node.role&&!node.reason?.toLowerCase().includes(node.role.toLowerCase()))parts.push(node.role);
   if(Number.isFinite(node.battery_percent))parts.push(`Battery ${node.battery_percent}%`);
   if(Number.isFinite(node.battery_v))parts.push(`${Number(node.battery_v.toFixed(2))} V`);
@@ -8725,31 +8745,57 @@ function discoveredTrackerFacts(node){
   }
   return parts.filter(Boolean).join(' · ');
 }
+function discoveredTrackerSummary(node){
+  const role=node.classification==='possible_tracker'?'Sensor (possible tracker)':node.role||'Unknown role';
+  const parts=[role,trackingFirmware(node)];
+  if(Number.isFinite(node.battery_percent))parts.push(`${node.battery_percent}%`);
+  else if(Number.isFinite(node.battery_v))parts.push(`${Number(node.battery_v.toFixed(2))} V`);
+  return parts.filter(Boolean).join(' · ');
+}
 let discoveredTrackerSignature='';
+const discoveredTrackerExpanded=new Set();
 function renderDiscoveredTrackers(){
-  const nodes=trackingSnapshot.discovered??[];
+  const nodes=visibleDiscoveredTrackers();
   const count=$('discoveredTrackerCount');
   if(count.textContent!==String(nodes.length))count.textContent=String(nodes.length);
   $('discoveredTrackerEmpty').hidden=Boolean(nodes.length);
   $('discoveredTrackerEmpty').textContent=trackingSnapshot.connected_receivers.length?
-    'Listening for sensor adverts, tracker identities and position reports.':'Connect a receiver to discover nearby trackers automatically.';
+    'Listening for tracker roles and MeshCore sensor adverts.':'Connect a receiver to discover nearby trackers automatically.';
   const signature=JSON.stringify(nodes);
   if(signature===discoveredTrackerSignature)return;
   discoveredTrackerSignature=signature;
-  const list=$('discoveredTrackerList'),focused=document.activeElement?.dataset?.discoveredTracker;
+  const list=$('discoveredTrackerList'),focused=document.activeElement?.dataset;
+  const ids=new Set((trackingSnapshot.discovered??[]).map(node=>node.id));
+  for(const id of discoveredTrackerExpanded)if(!ids.has(id))discoveredTrackerExpanded.delete(id);
   const rows=nodes.map(node=>{
     const row=document.createElement('li');row.className='discovered-tracker-card';
-    const name=document.createElement('strong');name.textContent=node.label;
+    const toggle=document.createElement('button');toggle.type='button';toggle.className='discovered-tracker-toggle';
+    toggle.dataset.discoveredTracker=node.id;toggle.dataset.discoveredTrackerAction='expand';
+    const summary=document.createElement('span');summary.className='discovered-tracker-summary';
+    const name=document.createElement('strong');name.textContent=node.label;name.title=node.label;
+    const preview=document.createElement('small');preview.textContent=discoveredTrackerSummary(node);preview.title=preview.textContent;
+    summary.append(name,preview);toggle.append(summary);
+    const details=document.createElement('div');details.className='discovered-tracker-details';
+    details.id='discovered-tracker-details-'+node.id;
+    toggle.setAttribute('aria-controls',details.id);
+    const setExpanded=expanded=>{
+      toggle.setAttribute('aria-expanded',String(expanded));details.hidden=!expanded;
+      if(expanded)discoveredTrackerExpanded.add(node.id);else discoveredTrackerExpanded.delete(node.id);
+    };
+    setExpanded(discoveredTrackerExpanded.has(node.id));
+    toggle.onclick=()=>setExpanded(details.hidden);
     const identity=document.createElement('small');identity.textContent=trackingFirmware(node)+' · '+node.node_id;
     const facts=document.createElement('small');facts.textContent=discoveredTrackerFacts(node);
     const heard=document.createElement('small');heard.textContent=(node.cached?'Known from radio cache · ':'Last heard · ')+trackingTime(node.last_heard);
-    const button=document.createElement('button');button.type='button';button.textContent='Track';button.dataset.discoveredTracker=node.id;
+    const button=document.createElement('button');button.type='button';button.textContent='Track';button.className='discovered-tracker-action';
+    button.dataset.discoveredTracker=node.id;button.dataset.discoveredTrackerAction='track';
     button.setAttribute('aria-label','Track '+node.label);button.setAttribute('aria-haspopup','dialog');
     button.onclick=()=>openDiscoveredTracker(node);
-    row.append(name,identity,facts,heard,button);return row;
+    details.append(identity,facts,heard);row.append(toggle,button,details);return row;
   });
   list.replaceChildren(...rows);
-  if(focused)Array.from(list.querySelectorAll('button')).find(button=>button.dataset.discoveredTracker===focused)?.focus({preventScroll:true});
+  if(focused?.discoveredTracker)Array.from(list.querySelectorAll('button')).find(button=>
+    button.dataset.discoveredTracker===focused.discoveredTracker&&button.dataset.discoveredTrackerAction===focused.discoveredTrackerAction)?.focus({preventScroll:true});
 }
 function renderTracking(){
   if(!selectedTracker())trackingSelected=trackingSnapshot.trackers[0]?.id??'';
@@ -8982,9 +9028,10 @@ $('trackingManual').onchange=()=>{
 $('trackingManualProtocol').onchange=updateTrackingManual;
 $('trackingManualId').oninput=updateTrackingSave;
 $('trackingLabel').oninput=updateTrackingSave;
+$('discoveredShowOther').onchange=()=>{renderDiscoveredTrackers();drawTrackingMap(selectedTracker());};
 $('trackingRange').onchange=()=>refreshTracking(true);
 $('trackingFit').onclick=()=>{
-  const points=[...trackingSnapshot.trackers,...(trackingSnapshot.discovered??[])].map(tracker=>tracker.latest)
+  const points=[...trackingSnapshot.trackers,...visibleDiscoveredTrackers()].map(tracker=>tracker.latest)
     .filter(point=>Number.isFinite(point?.lat)&&Number.isFinite(point?.lon));
   if(!trackingMap||!points.length)return;
   $('trackingFollow').checked=false;
@@ -8997,6 +9044,7 @@ $('trackingFollow').onchange=()=>{
   drawTrackingMap(selectedTracker());
 };
 $('trackingStreet').onchange=()=>{
+  localStorage.setItem(trackingStreetPreference,String($('trackingStreet').checked));
   if($('trackingStreet').checked)trackingTileFailure=false;
   drawTrackingMap(selectedTracker());
 };

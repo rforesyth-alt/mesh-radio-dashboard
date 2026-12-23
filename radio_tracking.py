@@ -8,6 +8,8 @@ from math import isfinite
 import re
 from struct import unpack_from
 
+from meshtastic.protobuf import config_pb2
+
 from meshcore_contacts import PUBLIC_KEY, verified_advert_payload
 from radio_diagnostics import LORA_ROUTES
 
@@ -130,6 +132,26 @@ def meshcore_position_report(raw_advert, expected_key, received_at):
     return observation[:2] if observation else None
 
 
+def meshtastic_discovery_role(value):
+    """Normalize both numeric protobuf roles and the SDK's symbolic names."""
+    roles = config_pb2.Config.DeviceConfig.Role
+    try:
+        name = roles.Name(value) if type(value) is int else value if isinstance(value, str) else None
+        if name not in roles.keys():
+            return None
+    except ValueError:
+        return None
+    return {"TAK": "TAK", "TAK_TRACKER": "TAK tracker"}.get(name, name.replace("_", " ").title())
+
+
+def tracker_discovery_kind(protocol, role):
+    if protocol == "meshtastic" and role in ("Tracker", "TAK tracker"):
+        return "tracker"
+    if protocol == "meshcore" and role == "Sensor":
+        return "possible_tracker"
+    return "other" if role else "unknown"
+
+
 class TrackerDiscovery:
     """Keep only recent candidate identities and their latest observation in memory."""
 
@@ -140,24 +162,33 @@ class TrackerDiscovery:
         self._lock = Lock()
 
     def observe(self, tracker, receiver, heard, *, point=None, role=None, label=None, reason=None,
-                battery_percent=None, battery_v=None, cached=False):
+                battery_percent=None, battery_v=None, cached=False, role_cached=None):
         with self._lock:
             node = self._nodes.get(tracker)
             if node is None:
-                if not reason:
+                if not reason and not role:
                     return
                 protocol, node_id = tracker.split(':', 1)
                 node = {'id': tracker, 'protocol': protocol, 'node_id': node_id, 'label': node_id[:12],
-                        'last_heard': 0, 'latest': None, 'receivers': [], 'reason': reason,
-                        'cached': cached}
+                        'last_heard': 0, 'latest': None, 'receivers': [], 'reason': reason or 'Reported role',
+                        'cached': cached, 'classification': 'unknown'}
                 self._nodes[tracker] = node
             if isinstance(label, str) and label.strip() and (heard >= node['last_heard'] or node['label'] == node['node_id'][:12]):
                 node['label'] = label.strip()[:80]
             if heard >= node['last_heard']:
                 node['last_heard'] = heard
-                if role:
-                    node['role'] = role
-            if reason and (not cached or node['cached']):
+            # Position/telemetry packets can include an old identity from the radio cache.
+            # Do not let that overwrite a role explicitly received over the air.
+            role_cached = cached if role_cached is None else role_cached
+            previous_role = node.get('role')
+            role_accepted = role and (previous_role is None or
+                                     (not role_cached, heard) >= (not node['role_cached'], node['role_at']))
+            if role_accepted:
+                node.update(role=role, role_at=heard, role_cached=role_cached,
+                            classification=tracker_discovery_kind(node['protocol'], role))
+                if previous_role and previous_role != role:
+                    node['reason'] = reason or 'Reported role'
+            if reason and (not cached or node['cached']) and (not role or role_accepted or point is not None):
                 node['reason'] = reason
             if not cached:
                 node['cached'] = False
@@ -177,7 +208,10 @@ class TrackerDiscovery:
                     node[field] = value
                     node[field + '_at'] = heard
             if len(self._nodes) > self.limit:
-                oldest = min(self._nodes, key=lambda key: self._nodes[key]['last_heard'])
+                oldest = min(self._nodes, key=lambda key: (
+                    self._nodes[key]['classification'] == 'tracker',
+                    self._nodes[key]['classification'] == 'possible_tracker',
+                    self._nodes[key]['last_heard']))
                 del self._nodes[oldest]
 
     def snapshot(self, now, watched=()):
@@ -185,7 +219,8 @@ class TrackerDiscovery:
             expired = [key for key, node in self._nodes.items() if now - node['last_heard'] > self.retention]
             for key in expired:
                 del self._nodes[key]
-            return deepcopy(sorted((node for key, node in self._nodes.items() if key not in watched),
+            return deepcopy(sorted((node for key, node in self._nodes.items() if key not in watched and
+                                    (node['latest'] is not None or node['classification'] in ('tracker', 'possible_tracker'))),
                                    key=lambda node: (-node['last_heard'], node['id'])))
 
     def get(self, tracker, now):

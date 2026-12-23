@@ -169,3 +169,27 @@ class TrackerDiscoveryTest(unittest.TestCase):
         self.assertEqual(row['latest']['source'], 'meshtastic_position')
         self.assertEqual(row['latest']['timestamp'], NOW)
         self.assertFalse(row['cached'])
+
+    def test_non_tracker_identity_without_position_is_retained_but_not_discovered(self):
+        from radio_tracking import TrackerDiscovery
+        discovery = TrackerDiscovery()
+        tracker, point = meshtastic_position_report(position_packet(), NOW)
+        discovery.observe(tracker, 'meshtastic:usb:COM3', NOW, role='Client')
+        self.assertEqual(discovery.snapshot(NOW), [])
+        discovery.observe(tracker, 'meshtastic:usb:COM4', NOW + 1, role='Tracker', role_cached=True,
+                          point=point, reason='Position report')
+        row, = discovery.snapshot(NOW + 1)
+        self.assertEqual((row['role'], row['classification']), ('Client', 'other'))
+        discovery.observe(tracker, 'meshtastic:usb:COM3', NOW + 2, role='Tracker', reason='Tracker role')
+        row, = discovery.snapshot(NOW + 2)
+        self.assertEqual(row['classification'], 'tracker')
+
+    def test_discovery_limit_prioritizes_trackers_over_other_nodes(self):
+        from radio_tracking import TrackerDiscovery
+        discovery = TrackerDiscovery(limit=2)
+        tracker, point = meshtastic_position_report(position_packet(), NOW)
+        discovery.observe(tracker, 'meshtastic:usb:COM3', NOW, role='Tracker', reason='Tracker role')
+        for i in range(3):
+            discovery.observe(f'meshtastic:!{i:08x}', 'meshtastic:usb:COM3', NOW + i + 1,
+                              role='Client', point=point, reason='Position report')
+        self.assertIn(tracker, [row['id'] for row in discovery.snapshot(NOW + 3)])
