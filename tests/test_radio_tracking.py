@@ -129,3 +129,43 @@ class MeshCoreTrackingFrameTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event.payload["adv_key"], PUBLIC_KEY)
         _, point = meshcore_position_report(event.payload["payload"], event.payload["adv_key"], NOW)
         self.assertEqual((point["lat"], point["lon"]), (29.5, -98.5))
+
+
+class TrackerDiscoveryTest(unittest.TestCase):
+    def test_live_candidates_merge_receivers_and_battery_without_recording_a_trail(self):
+        from radio_tracking import TrackerDiscovery
+        discovery = TrackerDiscovery()
+        tracker, point = meshtastic_position_report(position_packet(), NOW)
+        discovery.observe(tracker, 'meshtastic:usb:COM3', NOW, point=point, reason='Position report')
+        discovery.observe(tracker, 'meshtastic:usb:COM4', NOW + 2, point=point, reason='Position report')
+        discovery.observe(tracker, 'meshtastic:usb:COM3', NOW + 3, label='Hiker', battery_percent=72)
+        row, = discovery.snapshot(NOW + 3)
+        self.assertEqual(row['label'], 'Hiker')
+        self.assertEqual(row['receivers'], ['meshtastic:usb:COM3', 'meshtastic:usb:COM4'])
+        self.assertEqual(row['latest']['lat'], 29.5)
+        self.assertEqual(row['battery_percent'], 72)
+        self.assertEqual(row['last_heard'], NOW + 3)
+        self.assertEqual(discovery.snapshot(NOW + 3, {tracker}), [])
+        self.assertEqual(discovery.snapshot(NOW + 86404), [])
+
+    def test_meshcore_discovery_uses_signed_identity_and_location(self):
+        from radio_tracking import meshcore_tracker_observation
+        raw = advert(b'\x94' + pack('<ii', 29500000, -98500000) + b'Trail tracker')
+        tracker, point, role, name = meshcore_tracker_observation(raw, PUBLIC_KEY, NOW)
+        self.assertEqual(tracker, 'meshcore:' + PUBLIC_KEY)
+        self.assertEqual(role, 4)
+        self.assertEqual(name, 'Trail tracker')
+        self.assertEqual(point['lat'], 29.5)
+        self.assertIsNone(meshcore_tracker_observation(raw[:-1] + b'X', PUBLIC_KEY, NOW))
+
+    def test_radio_cache_cannot_replace_a_live_position(self):
+        from radio_tracking import TrackerDiscovery
+        discovery = TrackerDiscovery()
+        tracker, point = meshtastic_position_report(position_packet(), NOW)
+        discovery.observe(tracker, 'meshtastic:usb:COM3', NOW, point=point, reason='Position report')
+        discovery.observe(tracker, 'meshtastic:usb:COM3', NOW + 60,
+                          point={**point, 'source': 'cached', 'timestamp': NOW + 60}, reason='Known position', cached=True)
+        row, = discovery.snapshot(NOW + 60)
+        self.assertEqual(row['latest']['source'], 'meshtastic_position')
+        self.assertEqual(row['latest']['timestamp'], NOW)
+        self.assertFalse(row['cached'])

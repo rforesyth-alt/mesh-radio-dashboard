@@ -44,7 +44,8 @@ from meshtastic_radio import MeshtasticRadio, lora_config_view, ACTIONS as MESHT
 from meshtastic_settings import EditableSettingsReadError, editable_settings, finish_editable_settings
 from meshtastic_trace import trace_meshtastic
 from radio_diagnostics import MeshCoreInboxLog, MeshCoreInboxReader, RadioDiagnostics, meshcore_packet, meshtastic_packet
-from radio_tracking import meshcore_position_report, meshtastic_position_report, meshtastic_tracker_id
+from radio_tracking import (TrackerDiscovery, meshcore_position_report, meshcore_tracker_observation,
+                            meshtastic_position_report, meshtastic_tracker_id)
 from radio_weather import meshcore_weather_report, meshtastic_weather_report
 from dashboard_platform import DISTRIBUTION, TARGET, api_token, make_private_dir, match_folder_owner, token_matches
 from dashboard_store import DashboardStore, tracking_id
@@ -136,6 +137,10 @@ room_sessions = {}
 pending_meshcore_messages = {}
 watched_trackers = frozenset()
 tracking_preferences_lock = threading.Lock()
+tracker_discovery = TrackerDiscovery()
+tracker_scan_due = {}
+tracker_scan_tasks = {}
+TRACKER_SCAN_INTERVAL = 60
 WEATHER_POLL_SECONDS = 300
 weather_polls = {}
 weather_due = {}
@@ -191,6 +196,10 @@ def connected(key):
 
 async def close(key):
     direct_trace_routes.pop(key, None)
+    tracker_scan_due.pop(key, None)
+    scan = tracker_scan_tasks.pop(key, None)
+    if scan is not None:
+        scan.cancel()
     task = weather_polls.pop(key, None)
     if task is not None and task is not asyncio.current_task():
         task.cancel()
@@ -392,7 +401,7 @@ async def open_radio(key):
                 diagnostics.record_packet(key, meshcore_packet(event.payload))
         radio.subscribe(EventType.RX_LOG_DATA, receive_packet)
         async def receive_tracking_advert(event):
-            if watched_trackers and radios.get(key) is radio:
+            if radios.get(key) is radio:
                 await asyncio.to_thread(track_meshcore_packet, key, event.payload)
         radio.subscribe(EventType.RX_LOG_DATA, receive_tracking_advert, attribute_filters={"payload_type": 4})
         async def receive_weather(event):
@@ -564,6 +573,11 @@ async def watch_connections():
             elif not target.port_missing and now >= target.retry_at and not locks.setdefault(endpoint, asyncio.Lock()).locked():
                 target.task = asyncio.create_task(retry_connection(endpoint, target))
         for key in tuple(radios):
+            if key[0] == "meshtastic" and connected(key) and not skip_background_read(key) and now >= tracker_scan_due.get(key, 0):
+                task = tracker_scan_tasks.get(key)
+                if task is None or task.done():
+                    tracker_scan_due[key] = now + TRACKER_SCAN_INTERVAL
+                    tracker_scan_tasks[key] = asyncio.create_task(scan_meshtastic_tracker_cache(key))
             if key[0] != "meshcore" or not connected(key) or skip_background_read(key) or now < weather_due.get(key, 0):
                 continue
             task = weather_polls.get(key)
@@ -888,26 +902,125 @@ def record_tracking_observation(key, tracker, point, received_at, *, battery_per
 
 
 def track_meshtastic_packet(key, packet):
-    if not watched_trackers or (tracker := meshtastic_tracker_id(packet)) not in watched_trackers:
+    tracker = meshtastic_tracker_id(packet)
+    if tracker is None:
         return
     received_at = int(time())
     report = meshtastic_position_report(packet, received_at)
     decoded = packet.get("decoded")
-    telemetry = decoded.get("telemetry") if isinstance(decoded, dict) and decoded.get("portnum") == "TELEMETRY_APP" else None
+    decoded = decoded if isinstance(decoded, dict) else {}
+    telemetry = decoded.get("telemetry") if decoded.get("portnum") == "TELEMETRY_APP" else None
     metrics = telemetry.get("deviceMetrics") if isinstance(telemetry, dict) else None
     battery = metrics.get("batteryLevel") if isinstance(metrics, dict) else None
-    record_tracking_observation(key, tracker, report[1] if report else None, received_at, battery_percent=battery)
+    voltage = metrics.get("voltage") if isinstance(metrics, dict) else None
+    device = radios.get(key)
+    nodes = getattr(getattr(device, "interface", None), "nodesByNum", None) or {}
+    entry = nodes.get(packet.get("from"), {})
+    entry = entry if isinstance(entry, dict) else {}
+    user = decoded.get("user") if decoded.get("portnum") == "NODEINFO_APP" else entry.get("user", {})
+    user = user if isinstance(user, dict) else {}
+    role = meshtastic_tracker_role(user.get("role"))
+    point = report[1] if report else None
+    discovery_reason = "Tracker role" if role else "Position report" if point else None
+    tracker_discovery.observe(tracker, ":".join(key), received_at, point=point, reason=discovery_reason,
+                              role=role, label=user.get("longName") or user.get("shortName"),
+                              battery_percent=battery, battery_v=voltage)
+    if tracker in watched_trackers:
+        record_tracking_observation(key, tracker, point, received_at, battery_percent=battery)
 
 
 def track_meshcore_packet(key, payload):
     node_key = payload.get("adv_key")
-    if not isinstance(node_key, str) or f"meshcore:{node_key.lower()}" not in watched_trackers:
+    if not isinstance(node_key, str):
         return
     received_at = payload.get("recv_time")
-    received_at = received_at if type(received_at) is int else int(time())
-    if report := meshcore_position_report(payload.get("payload"), node_key, received_at):
-        tracker, point = report
-        record_tracking_observation(key, tracker, point, received_at)
+    received_at = received_at if type(received_at) is int and received_at > 0 else int(time())
+    if report := meshcore_tracker_observation(payload.get("payload"), node_key, received_at):
+        tracker, point, role, label = report
+        reason = "Sensor advert" if role == 4 else "Position advert" if point and role == 1 else None
+        tracker_discovery.observe(tracker, ":".join(key), received_at, point=point, reason=reason,
+                                  role=DISCOVERY_TYPES.get(role), label=label)
+        if tracker in watched_trackers:
+            record_tracking_observation(key, tracker, point, received_at)
+
+
+def meshtastic_tracker_role(role):
+    if role in ("TRACKER", 5):
+        return "Tracker"
+    if role in ("TAK_TRACKER", 10):
+        return "TAK tracker"
+    return None
+
+
+def cached_discovery_point(point, heard, stamp=None):
+    if point is None:
+        return None
+    recent = stamp if type(stamp) is int and 946684800 <= stamp <= heard else heard
+    return {**point, "timestamp": recent, "received_at": heard, "source": "cached", "fix_time_known": False}
+
+
+def observe_meshcore_tracker_roster(key, roster):
+    now = int(time())
+    for public_key, contact in roster.items():
+        if not isinstance(contact, dict) or not isinstance(public_key, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", public_key):
+            continue
+        heard = contact.get("last_advert") or contact.get("lastmod")
+        if type(heard) is not int or not now - tracker_discovery.retention <= heard <= now:
+            continue
+        role = contact.get("type")
+        point = cached_discovery_point(map_point(contact.get("adv_lat"), contact.get("adv_lon")), heard)
+        reason = "Known sensor contact" if role == 4 else "Known position contact" if role == 1 and point else None
+        if reason:
+            tracker_discovery.observe("meshcore:" + public_key.lower(), ":".join(key), heard, point=point,
+                                      reason=reason, label=contact.get("adv_name"), role=DISCOVERY_TYPES.get(role), cached=True)
+
+
+def observe_meshtastic_tracker_cache(key, nodes):
+    now = int(time())
+    for node in nodes:
+        if node.get("via_mqtt"):
+            continue
+        heard = node.get("last_heard")
+        if type(heard) is not int or not now - tracker_discovery.retention <= heard <= now:
+            continue
+        try:
+            identifier = tracking_id("meshtastic:" + node["id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        details = node.get("details") or {}
+        position = details.get("position")
+        position = position if isinstance(position, dict) and position.get("precisionBits") != 0 else {}
+        point = cached_discovery_point(meshtastic_place(position), heard, position.get("timestamp"))
+        role = meshtastic_tracker_role(node.get("role"))
+        reason = "Known tracker role" if role else "Known position report" if point else None
+        if reason:
+            metrics = details.get("deviceMetrics") or {}
+            tracker_discovery.observe(identifier, ":".join(key), heard, point=point, role=role, reason=reason,
+                                      label=node.get("name"), battery_percent=metrics.get("batteryLevel"),
+                                      battery_v=metrics.get("voltage"), cached=True)
+
+
+async def scan_meshtastic_tracker_cache(key):
+    lock = locks.setdefault(key[1:], asyncio.Lock())
+    if lock.locked():
+        tracker_scan_due[key] = monotonic() + 5
+        return
+    try:
+        async with lock:
+            if not connected(key) or skip_background_read(key):
+                return
+            device = radios[key]
+            known = await asyncio.to_thread(device.scan_nodes)
+        observe_meshtastic_tracker_cache(key, known["data"]["nodes"])
+    except (OSError, RuntimeError, ValueError, AttributeError, KeyError, TypeError):
+        pass  # A subsequent packet or cache refresh can discover the node.
+
+
+def observe_tracker_weather(key, report):
+    if report:
+        metrics = report["metrics"]
+        tracker_discovery.observe(report["id"], ":".join(key), report["received_at"], label=report.get("label"),
+                                  battery_percent=metrics.get("battery_percent"), battery_v=metrics.get("battery_v"))
 
 
 def save_weather(report):
@@ -955,6 +1068,7 @@ async def record_meshcore_weather_event(key, device, payload):
     if match:
         public_key, contact = match
         report = meshcore_weather_report(public_key, payload, int(time()), contact.get("adv_name"))
+        observe_tracker_weather(key, report)
         await asyncio.to_thread(save_weather, report)
 
 
@@ -1000,6 +1114,7 @@ async def read_meshcore_weather(key, public_key):
         report = await request_meshcore_weather(key, device, *match)
     if report is None:
         raise ValueError("The node did not return supported telemetry. Check its access permissions and firmware.")
+    observe_tracker_weather(key, report)
     await asyncio.to_thread(dashboard.record_weather, report)
     return {"id": report["id"], "metrics": report["metrics"]}
 
@@ -1016,6 +1131,7 @@ async def poll_meshcore_weather(key):
                 return
             roster = await read_room_contacts(device, timeout=15)
             remember_contact_roster(key, device, roster)
+        observe_meshcore_tracker_roster(key, roster)
         known = await asyncio.to_thread(dashboard.weather_snapshot, 24, include_history=False)
         weather_ids = {node["node_id"] for node in known["nodes"] if node["protocol"] == "meshcore"}
         candidates = [(public_key, contact) for public_key, contact in roster.items()
@@ -1033,6 +1149,7 @@ async def poll_meshcore_weather(key):
                     report = await request_meshcore_weather(key, device, public_key, contact)
                 except (TimeoutError, OSError, RuntimeError):
                     continue
+            observe_tracker_weather(key, report)
             await asyncio.to_thread(save_weather, report)
             await asyncio.sleep(1)
     except (OSError, RuntimeError, TimeoutError, AttributeError, ValueError) as error:
@@ -1122,6 +1239,14 @@ def tracking_request(request):
             watched_trackers = watched_trackers - {tracker}
         else:
             dashboard.clear_tracker_history(tracker)
+    if operation == "save" and new:
+        candidate = tracker_discovery.get(tracker, int(time()))
+        if candidate and candidate.get("latest"):
+            receiver = candidate["latest"].get("receiver") or candidate["receivers"][0]
+            point = {**candidate["latest"], "source": "cached", "report_id": f"discovery:{tracker}"}
+            record_tracking_observation(profile(receiver), tracker, point, int(time()))
+        if candidate and not candidate.get("cached"):
+            dashboard.record_tracker_heard(tracker, candidate["last_heard"], battery_percent=candidate.get("battery_percent"))
     if operation == "save" and new and key and connected(key):
         work = asyncio.run_coroutine_threadsafe(seed_tracker_position(key, tracker), loop)
         try:
@@ -2123,6 +2248,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error": "Choose a tracking range of 1 hour, 24 hours, or 7 days."}, 400)
             tracking = dashboard.tracking_snapshot(int(raw_hours))
             tracking["connected_receivers"] = [":".join(key) for key in tuple(radios) if connected(key)]
+            tracking["discovered"] = tracker_discovery.snapshot(int(time()), {item["id"] for item in tracking["trackers"]})
             return self.reply(tracking)
         if parsed.path == "/api/connection-history":
             radio = parse_qs(parsed.query).get("radio", [None])[0]

@@ -279,6 +279,25 @@ class HttpTest(unittest.TestCase):
         finally:
             self.request("POST", endpoint, {"op": "remove", "id": tracker_id, "confirm": True}, headers)
 
+    def test_tracking_api_exposes_only_unwatched_discovered_nodes(self):
+        endpoint = "/api/tracking"
+        headers = {"X-Mesh-Token": TOKEN, "Content-Type": "application/json"}
+        tracker_id = "meshtastic:!00112233"
+        now = int(bridge.time())
+        with mock.patch.object(bridge, "tracker_discovery", bridge.TrackerDiscovery()):
+            bridge.tracker_discovery.observe(tracker_id, "meshtastic:usb:COM3", now, reason="Tracker role", label="QA discovered")
+            status, body = self.request("GET", endpoint, headers=headers)
+            self.assertEqual(status.status, 200)
+            self.assertEqual(json.loads(body)["discovered"][0]["id"], tracker_id)
+            self.assertEqual(self.request("GET", endpoint)[0].status, 401)
+            try:
+                status, _ = self.request("POST", endpoint, {"op": "save", "id": tracker_id, "label": "QA tracker"}, headers)
+                self.assertEqual(status.status, 200)
+                _, body = self.request("GET", endpoint, headers=headers)
+                self.assertEqual(json.loads(body)["discovered"], [])
+            finally:
+                self.request("POST", endpoint, {"op": "remove", "id": tracker_id, "confirm": True}, headers)
+
     def test_tracking_records_lo_ra_reports_across_receivers_without_browser_polling(self):
         tracker_id = "meshtastic:!10203041"
         first_radio = ("meshtastic", "usb", "COM3")
@@ -2341,3 +2360,67 @@ class NodeMapTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutomaticTrackerDiscoveryTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.store = DashboardStore(Path(directory) / "tracking.sqlite3")
+        self.enterContext(mock.patch.object(bridge, "dashboard", self.store))
+        self.enterContext(mock.patch.object(bridge, "tracker_discovery", bridge.TrackerDiscovery()))
+        self.enterContext(mock.patch.object(bridge, "watched_trackers", frozenset()))
+        self.enterContext(mock.patch.dict(bridge.radios, clear=True))
+        self.now = int(bridge.time())
+
+    def test_meshtastic_detects_tracker_role_and_position_without_tracking(self):
+        key = ("meshtastic", "usb", "COM3")
+        role = {"from": 0x10203041, "decoded": {"portnum": "NODEINFO_APP", "user": {
+            "role": "TRACKER", "longName": "Hiker"}}}
+        position = {"from": 0x10203041, "id": 77, "decoded": {"portnum": "POSITION_APP", "position": {
+            "latitudeI": 294500000, "longitudeI": -984200000, "timestamp": self.now}}}
+        bridge.track_meshtastic_packet(key, role)
+        bridge.track_meshtastic_packet(key, position)
+        bridge.track_meshtastic_packet(key, {**role, "from": 0x10203042, "viaMqtt": True})
+        bridge.track_meshtastic_packet(key, {"from": 0x10203041, "decoded": {"portnum": "TELEMETRY_APP",
+            "telemetry": {"deviceMetrics": {"batteryLevel": 65}}}})
+        row, = bridge.tracker_discovery.snapshot(self.now)
+        self.assertEqual(row["label"], "Hiker")
+        self.assertEqual(row["role"], "Tracker")
+        self.assertEqual(row["battery_percent"], 65)
+        self.assertEqual(row["latest"]["lat"], 29.45)
+        self.assertEqual(self.store.tracking_snapshot(), {"trackers": []})
+        bridge.tracking_request({"op": "save", "id": row["id"], "label": row["label"]})
+        saved, = self.store.tracking_snapshot()["trackers"]
+        self.assertEqual(saved["latest"]["source"], "cached")
+        self.assertEqual(saved["history"], [])
+        self.assertEqual(saved["battery_percent"], 65)
+        self.assertEqual(bridge.tracker_discovery.snapshot(self.now, {saved["id"]}), [])
+        bridge.track_meshtastic_packet(key, {**position, "id": 78})
+        saved, = self.store.tracking_snapshot()["trackers"]
+        self.assertEqual(len(saved["history"]), 1)
+
+    def test_meshcore_detects_signed_advert_and_rejects_unknown_or_tampered_roles(self):
+        key = ("meshcore", "usb", "COM5")
+        raw = advert(b"\x94" + pack("<ii", 29450000, -98420000) + b"Hill tracker", time=self.now)
+        bridge.track_meshcore_packet(key, {"adv_key": TRACKER_PUBLIC_KEY, "payload": raw[:-1] + b"X"})
+        self.assertEqual(bridge.tracker_discovery.snapshot(self.now), [])
+        bridge.track_meshcore_packet(key, {"adv_key": TRACKER_PUBLIC_KEY, "payload": raw})
+        row, = bridge.tracker_discovery.snapshot(self.now)
+        self.assertEqual(row["label"], "Hill tracker")
+        self.assertEqual(row["reason"], "Sensor advert")
+        self.assertEqual(row["latest"]["lat"], 29.45)
+        self.assertEqual(self.store.tracking_snapshot(), {"trackers": []})
+
+    def test_cached_nodes_are_marked_cached_and_old_and_mqtt_nodes_excluded(self):
+        key = ("meshtastic", "usb", "COM3")
+        position = {"latitudeI": 294500000, "longitudeI": -984200000}
+        node = {"id": "!10203041", "role": "TRACKER", "name": "Cached hiker", "last_heard": self.now,
+                "details": {"position": position}}
+        bridge.observe_meshtastic_tracker_cache(key, [node, {**node, "id": "!10203042", "via_mqtt": True},
+                                                  {**node, "id": "!10203043", "last_heard": self.now - 90000}])
+        row, = bridge.tracker_discovery.snapshot(self.now)
+        self.assertTrue(row["cached"])
+        self.assertEqual(row["latest"]["source"], "cached")
+        bridge.observe_meshcore_tracker_roster(("meshcore", "usb", "COM4"), {TRACKER_PUBLIC_KEY: {
+            "type": 4, "adv_name": "Cached sensor", "last_advert": self.now - 60, "adv_lat": 0, "adv_lon": 0}})
+        self.assertEqual(len(bridge.tracker_discovery.snapshot(self.now)), 2)

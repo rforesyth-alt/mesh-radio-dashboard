@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Normalize received position reports without keeping raw packet payloads."""
 
+from copy import deepcopy
 import hashlib
+from threading import Lock
 from math import isfinite
 import re
 from struct import unpack_from
@@ -80,8 +82,8 @@ def meshtastic_position_report(packet, received_at):
     return tracker_id, point
 
 
-def meshcore_position_report(raw_advert, expected_key, received_at):
-    """Return a verified tracker and its optional position, or None for an invalid advert."""
+def meshcore_tracker_observation(raw_advert, expected_key, received_at):
+    """Return the signed identity, optional position, role and name from a MeshCore advert."""
     if not isinstance(expected_key, str) or PUBLIC_KEY.fullmatch(expected_key) is None:
         return None
     if isinstance(raw_advert, str):
@@ -104,11 +106,13 @@ def meshcore_position_report(raw_advert, expected_key, received_at):
     required = 101 + 8 * has_location + 2 * bool(flags & 0x20) + 2 * bool(flags & 0x40)
     if len(payload) < required:
         return None
+    role = flags & 0x0f
+    name = payload[required:].decode("utf-8", "replace").strip("\x00 ")[:80] if flags & 0x80 else None
     if not has_location:
-        return tracker_id, None
+        return tracker_id, None, role, name
     latitude, longitude = unpack_from("<ii", payload, 101)
     if (latitude, longitude) == (0, 0):
-        return tracker_id, None
+        return tracker_id, None, role, name
     point = _coordinates(latitude / 1_000_000, longitude / 1_000_000)
     if point is None:
         return None
@@ -117,4 +121,72 @@ def meshcore_position_report(raw_advert, expected_key, received_at):
     point.update(report_id=hashlib.sha256(payload).hexdigest(),
                  timestamp=min(timestamp, received_at) if _reported_time(timestamp, received_at) else received_at,
                  received_at=received_at, source="meshcore_advert", fix_time_known=False)
-    return tracker_id, point
+    return tracker_id, point, role, name
+
+
+def meshcore_position_report(raw_advert, expected_key, received_at):
+    """Return a verified tracker and its optional position, or None for an invalid advert."""
+    observation = meshcore_tracker_observation(raw_advert, expected_key, received_at)
+    return observation[:2] if observation else None
+
+
+class TrackerDiscovery:
+    """Keep only recent candidate identities and their latest observation in memory."""
+
+    def __init__(self, *, retention=86400, limit=500):
+        self.retention = retention
+        self.limit = limit
+        self._nodes = {}
+        self._lock = Lock()
+
+    def observe(self, tracker, receiver, heard, *, point=None, role=None, label=None, reason=None,
+                battery_percent=None, battery_v=None, cached=False):
+        with self._lock:
+            node = self._nodes.get(tracker)
+            if node is None:
+                if not reason:
+                    return
+                protocol, node_id = tracker.split(':', 1)
+                node = {'id': tracker, 'protocol': protocol, 'node_id': node_id, 'label': node_id[:12],
+                        'last_heard': 0, 'latest': None, 'receivers': [], 'reason': reason,
+                        'cached': cached}
+                self._nodes[tracker] = node
+            if isinstance(label, str) and label.strip() and (heard >= node['last_heard'] or node['label'] == node['node_id'][:12]):
+                node['label'] = label.strip()[:80]
+            if heard >= node['last_heard']:
+                node['last_heard'] = heard
+                if role:
+                    node['role'] = role
+            if reason and (not cached or node['cached']):
+                node['reason'] = reason
+            if not cached:
+                node['cached'] = False
+            if receiver not in node['receivers']:
+                node['receivers'].append(receiver)
+            if point is not None:
+                previous = node['latest']
+                # A cache entry can use a node's last-heard time as an estimate.
+                # Preserve a live report until another live report supersedes it.
+                if previous is None or (not cached, point['timestamp']) > (previous['source'] != 'cached', previous['timestamp']):
+                    node['latest'] = {**point, 'receiver': receiver}
+            for field, value, valid in (
+                ('battery_percent', battery_percent, type(battery_percent) is int and 0 <= battery_percent <= 100),
+                ('battery_v', battery_v, _number(battery_v) and 0 < battery_v <= 100),
+            ):
+                if valid and heard >= node.get(field + '_at', 0):
+                    node[field] = value
+                    node[field + '_at'] = heard
+            if len(self._nodes) > self.limit:
+                oldest = min(self._nodes, key=lambda key: self._nodes[key]['last_heard'])
+                del self._nodes[oldest]
+
+    def snapshot(self, now, watched=()):
+        with self._lock:
+            expired = [key for key, node in self._nodes.items() if now - node['last_heard'] > self.retention]
+            for key in expired:
+                del self._nodes[key]
+            return deepcopy(sorted((node for key, node in self._nodes.items() if key not in watched),
+                                   key=lambda node: (-node['last_heard'], node['id'])))
+
+    def get(self, tracker, now):
+        return next((node for node in self.snapshot(now) if node['id'] == tracker), None)

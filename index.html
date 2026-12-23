@@ -947,6 +947,14 @@ main{padding-block:18px}
 .tracking-watchlist button[aria-pressed="true"]{border-color:var(--accent);background:#19333e}
 .tracking-watchlist small{color:var(--muted)}
 .tracking-watchlist .tracking-state{justify-self:start;padding:2px 6px}
+.discovered-tracker-section{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.discovered-tracker-section h3{display:flex;gap:6px;align-items:baseline;justify-content:space-between}
+.discovered-tracker-list{list-style:none;display:grid;gap:8px;margin:0;padding:2px;max-height:52vh;overflow:auto}
+.discovered-tracker-card{border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+.discovered-tracker-card strong{font-size:.95rem}
+.discovered-tracker-card small{display:block;color:var(--muted);font-size:.8rem}
+.discovered-tracker-card button{justify-self:start;padding:6px 12px;min-height:36px}
+
 .tracking-map-header label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
 .tracking-map-header select{width:auto}
 #trackingMap{height:clamp(295px,52vh,560px);margin-top:12px;border:1px solid var(--line);border-radius:8px;background:#0e1924}
@@ -957,6 +965,7 @@ main{padding-block:18px}
 .tracking-pin.good::after{background:#72ebbe}
 .tracking-pin.warning::after{background:#ffc969}
 .tracking-pin.selected::after{width:20px;height:20px;border-width:3px}
+.tracking-pin.discovered::after{background:#0d141b;border:3px solid #69dbdf;box-shadow:0 0 0 1px #0d141b}
 .tracking-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin:12px 0}
 .tracking-details>div{min-width:0;overflow-wrap:anywhere;padding:8px 10px;border:1px solid var(--line);border-radius:6px}
 .tracking-details dt{font-size:.78rem;color:var(--muted)}
@@ -1481,6 +1490,11 @@ main{padding-block:18px}
       <h3 id="trackingListHeading">Tracked devices</h3>
       <p id="trackingEmpty" class="muted">Add a tracker from your radio’s known nodes.</p>
       <ul id="trackingList" class="tracking-watchlist"></ul>
+      <section class="discovered-tracker-section" aria-labelledby="discoveredTrackerHeading">
+        <h3 id="discoveredTrackerHeading">Discovered trackers <small id="discoveredTrackerCount" class="muted" aria-live="polite"></small></h3>
+        <p class="muted" id="discoveredTrackerEmpty">Connect a radio to discover trackers and nodes reporting positions automatically.</p>
+        <ul id="discoveredTrackerList" class="discovered-tracker-list"></ul>
+      </section>
     </aside>
     <section class="card tracking-map-card" aria-labelledby="trackingMapHeading">
       <div class="tracking-map-header">
@@ -1489,7 +1503,7 @@ main{padding-block:18px}
         <select id="trackingRange">
           <option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option>
         </select>
-        <button id="trackingFit" type="button" disabled>Fit trackers</button>
+        <button id="trackingFit" type="button" disabled>Fit nodes</button>
         <label for="trackingFollow"><input type="checkbox" id="trackingFollow">Follow selected</label>
         <label for="trackingStreet"><input type="checkbox" id="trackingStreet">Street map</label>
       </div>
@@ -8468,7 +8482,7 @@ function applyDashboardState(state,initial=false){
   }
   updateRadioTools();
 }
-let trackingSnapshot={trackers:[],connected_receivers:[]},trackingSelected='';
+let trackingSnapshot={trackers:[],connected_receivers:[],discovered:[]},trackingSelected='';
 let trackingMap=null,trackingMapLayers=null,trackingTiles=null,trackingTileFailure=false;
 let trackingMapSignature='',trackingMapPlaced=false,trackingCenterRequested=false;
 let trackingRequest=0,trackingLoading=false,trackingMutating=false;
@@ -8634,17 +8648,20 @@ function drawTrackingMap(tracker){
     return;
   }
   const positions=trackingSnapshot.trackers.filter(item=>Number.isFinite(item.latest?.lat)&&Number.isFinite(item.latest?.lon));
-  $('trackingFit').disabled=!positions.length;
+  const discovered=(trackingSnapshot.discovered??[]).filter(item=>Number.isFinite(item.latest?.lat)&&Number.isFinite(item.latest?.lon));
+  const mapNodes=[...positions,...discovered];
+  $('trackingFit').disabled=!mapNodes.length;
   const history=tracker?.history??[];
   const signature=JSON.stringify([trackingSelected,positions.map(item=>[
     item.id,item.label,item.latest.lat,item.latest.lon,item.latest.accuracy_m,trackingFreshness(item).tone
-  ]),history.map(point=>[point.report_id,point.timestamp,point.lat,point.lon]),tracker?.stale_minutes]);
+  ]),discovered.map(item=>[item.id,item.label,item.latest.lat,item.latest.lon,item.latest.accuracy_m]),
+    history.map(point=>[point.report_id,point.timestamp,point.lat,point.lon]),tracker?.stale_minutes]);
   const changed=signature!==trackingMapSignature;
   if(changed){
     const focused=trackingMap.getContainer().contains(document.activeElement)?document.activeElement.dataset.trackerId:null;
     trackingMapSignature=signature;
     trackingMapLayers.clearLayers();
-    const ref=tracker?.latest?.lon??positions[0]?.latest.lon??0;
+    const ref=tracker?.latest?.lon??mapNodes[0]?.latest.lon??0;
     for(const segment of trackingTrailSegments(history,tracker?.stale_minutes??15,ref)){
       L.polyline(segment,{weight:4,color:'#69dbdf',opacity:.9}).addTo(trackingMapLayers);
     }
@@ -8661,23 +8678,78 @@ function drawTrackingMap(tracker){
       element.dataset.trackerId=item.id;
       if(focused===item.id)element.focus({preventScroll:true});
     }
+    for(const item of discovered){
+      const point=item.latest,latlng=[point.lat,point.lon+360*Math.round((ref-point.lon)/360)];
+      const label='Track '+item.label;
+      if(point.accuracy_m)L.circle(latlng,{radius:point.accuracy_m,color:'#69dbdf',weight:1,dashArray:'4 4',fillOpacity:.08}).addTo(trackingMapLayers);
+      const marker=L.marker(latlng,{icon:nodeMapIcon('tracking-pin discovered',24),title:label,alt:label})
+        .on('click',()=>openDiscoveredTracker(item)).addTo(trackingMapLayers);
+      const element=marker.getElement();element.dataset.trackerId=item.id;
+      if(focused===item.id)element.focus({preventScroll:true});
+    }
   }
-  const point=tracker?.latest??(!trackingMapPlaced?positions[0]?.latest:null);
+  const point=tracker?.latest??(!trackingMapPlaced?mapNodes[0]?.latest:null);
   if(Number.isFinite(point?.lat)&&Number.isFinite(point?.lon)&&
      (!trackingMapPlaced||trackingCenterRequested||($('trackingFollow').checked&&changed))){
     const zoom=trackingMapPlaced?trackingMap.getZoom():point.accuracy_m>500?11:14;
-    trackingMap.setView([point.lat,point.lon],zoom,{animate:false});
+    if(!trackingMapPlaced&&!tracker?.latest&&mapNodes.length>1){
+      const ref=point.lon;
+      trackingMap.fitBounds(L.latLngBounds(mapNodes.map(item=>[item.latest.lat,item.latest.lon+360*Math.round((ref-item.latest.lon)/360)])),{padding:[30,30],maxZoom:14,animate:false});
+    }else trackingMap.setView([point.lat,point.lon],zoom,{animate:false});
     trackingMapPlaced=true;
   }
   trackingCenterRequested=false;
-  updateTrackingTiles(positions.length>0);
+  updateTrackingTiles(mapNodes.length>0);
   const mapMessage=trackingTileFailure&&$('trackingStreet').checked?'Street map unavailable. Points and trails are still shown.':
-    !positions.length?'Waiting for a position report from a tracked device.':
+    !mapNodes.length?'Waiting for a position report from a tracker or discovered node.':
+      !positions.length?'Hollow pins show discovered nodes. Select a pin to start tracking.':
       tracker&&!tracker.latest?'Waiting for a position report from this tracker.':
       history.length<2?'A trail needs at least two position reports within the selected time range.':
         'Trail gaps mark times when no position was received.';
-  const streetHint=positions.length&&!$('trackingStreet').checked?' Turn on Street map for roads and place names.':'';
-  note.textContent=mapMessage+(tracker?.history_truncated?' Showing the newest points in this time range.':'')+streetHint;
+  const streetHint=mapNodes.length&&!$('trackingStreet').checked?' Turn on Street map for roads and place names.':'';
+  note.textContent=mapMessage+(positions.length&&discovered.length?' Hollow pins show discovered nodes.':'')+(tracker?.history_truncated?' Showing the newest points in this time range.':'')+streetHint;
+}
+function openDiscoveredTracker(node){
+  const receiver=node.receivers.find(id=>trackingSnapshot.connected_receivers.includes(id))||node.receivers.find(id=>hasRadio(id))||'';
+  openTrackingDialog(node,receiver);
+}
+function discoveredTrackerFacts(node){
+  const parts=[node.reason];
+  if(node.role&&!node.reason?.toLowerCase().includes(node.role.toLowerCase()))parts.push(node.role);
+  if(Number.isFinite(node.battery_percent))parts.push(`Battery ${node.battery_percent}%`);
+  if(Number.isFinite(node.battery_v))parts.push(`${Number(node.battery_v.toFixed(2))} V`);
+  if(node.latest&&Number.isFinite(node.latest.lat)&&Number.isFinite(node.latest.lon)){
+    const digits=node.latest.accuracy_m?Math.max(0,Math.min(5,Math.floor(Math.log10(111320/node.latest.accuracy_m)))):5;
+    const coordinates=`${node.latest.lat.toFixed(digits)}, ${node.latest.lon.toFixed(digits)}`;
+    parts.push((node.latest.source==='cached'?'Saved position: ':'Position: ')+coordinates);
+  }
+  return parts.filter(Boolean).join(' · ');
+}
+let discoveredTrackerSignature='';
+function renderDiscoveredTrackers(){
+  const nodes=trackingSnapshot.discovered??[];
+  const count=$('discoveredTrackerCount');
+  if(count.textContent!==String(nodes.length))count.textContent=String(nodes.length);
+  $('discoveredTrackerEmpty').hidden=Boolean(nodes.length);
+  $('discoveredTrackerEmpty').textContent=trackingSnapshot.connected_receivers.length?
+    'Listening for sensor adverts, tracker identities and position reports.':'Connect a receiver to discover nearby trackers automatically.';
+  const signature=JSON.stringify(nodes);
+  if(signature===discoveredTrackerSignature)return;
+  discoveredTrackerSignature=signature;
+  const list=$('discoveredTrackerList'),focused=document.activeElement?.dataset?.discoveredTracker;
+  const rows=nodes.map(node=>{
+    const row=document.createElement('li');row.className='discovered-tracker-card';
+    const name=document.createElement('strong');name.textContent=node.label;
+    const identity=document.createElement('small');identity.textContent=trackingFirmware(node)+' · '+node.node_id;
+    const facts=document.createElement('small');facts.textContent=discoveredTrackerFacts(node);
+    const heard=document.createElement('small');heard.textContent=(node.cached?'Known from radio cache · ':'Last heard · ')+trackingTime(node.last_heard);
+    const button=document.createElement('button');button.type='button';button.textContent='Track';button.dataset.discoveredTracker=node.id;
+    button.setAttribute('aria-label','Track '+node.label);button.setAttribute('aria-haspopup','dialog');
+    button.onclick=()=>openDiscoveredTracker(node);
+    row.append(name,identity,facts,heard,button);return row;
+  });
+  list.replaceChildren(...rows);
+  if(focused)Array.from(list.querySelectorAll('button')).find(button=>button.dataset.discoveredTracker===focused)?.focus({preventScroll:true});
 }
 function renderTracking(){
   if(!selectedTracker())trackingSelected=trackingSnapshot.trackers[0]?.id??'';
@@ -8685,6 +8757,7 @@ function renderTracking(){
   $('trackingReceivers').textContent=count===0?'No receivers connected':count+' '+(count===1?'receiver':'receivers')+' connected';
   const tracker=selectedTracker();
   renderTrackingList();
+  renderDiscoveredTrackers();
   renderTrackingDetails(tracker);
   drawTrackingMap(tracker);
 }
@@ -8911,7 +8984,7 @@ $('trackingManualId').oninput=updateTrackingSave;
 $('trackingLabel').oninput=updateTrackingSave;
 $('trackingRange').onchange=()=>refreshTracking(true);
 $('trackingFit').onclick=()=>{
-  const points=trackingSnapshot.trackers.map(tracker=>tracker.latest)
+  const points=[...trackingSnapshot.trackers,...(trackingSnapshot.discovered??[])].map(tracker=>tracker.latest)
     .filter(point=>Number.isFinite(point?.lat)&&Number.isFinite(point?.lon));
   if(!trackingMap||!points.length)return;
   $('trackingFollow').checked=false;
